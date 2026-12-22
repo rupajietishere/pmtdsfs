@@ -1,32 +1,34 @@
-# pmtdsfs — Parallel Multi-Target Data Striping Filesystem
+# pmtdsfs (Parallel Multi-Target Data Striping Filesystem)
 
-A user-space C11 prototype modeling disaggregated parallel filesystem architecture (inspired by Lustre's MDS/OST separation and LOV striping layer).
+`pmtdsfs` is a C11 user-space storage engine that demonstrates how parallel filesystems (like Lustre) separate file metadata from bulk data I/O.
 
-`pmtdsfs` decouples the **metadata control path** from the **parallel data I/O path**:
-- **MDT (Metadata Target):** Stores stub inodes and persists file stripe layouts (`FID`, `stripe_size`, `stripe_count`, and target `OST` indices) inside **Ext4 extended attributes (`user.pmtds.lov`)** via `fsetxattr()`/`getxattr()`.
-- **LOV Client Striping Layer:** Queries the MDT once for the file layout, slices arbitrary `pread`/`pwrite` byte ranges at stripe boundaries, and dispatches concurrent `pthread` workers directly to target OST object files.
-- **OST (Object Storage Targets):** Independent backing object stores (`ost0..ostN`) holding flat object slices (`obj_<seq>_<oid>`).
+Instead of storing file data and metadata together on one server, `pmtdsfs` splits them into two independent paths:
 
-## Architecture
+1. **Metadata Control Path (MDT):** Creates a lightweight stub file on an Ext4 filesystem, assigns a unique File Identifier (`FID`), and saves the file's striping layout inside an Ext4 extended attribute (`user.pmtds.lov`).
+2. **Parallel Data Path (LOV + OSTs):** Reads the striping layout once, splits `pread()` and `pwrite()` byte ranges across stripe boundaries, and spawns parallel `pthread` workers to read and write data directly across multiple Object Storage Targets (`OST-0` through `OST-3`).
+
+---
+
+## Architecture Overview
 
 ```text
 +-----------------------------------------------------------------------+
 
 |                         CLIENT (pmtdsctl / LOV)                       |
 |                                                                       |
-|  1. setstripe / getstripe (Control Path)                              |
+|  1. setstripe / getstripe (Metadata Control Path)                     |
 |     |                                                                 |
 |     v                                                                 |
 |  +-----------------------------------+                                |
 |  | MDT (Ext4 Extended Attributes)    |                                |
 |  |  - Assigns FID [seq:oid:ver]      |                                |
-|  |  - Stores pmtds_layout_t in xattr |                                |
+|  |  - Stores stripe layout in xattr  |                                |
 |  +-----------------------------------+                                |
 |     |                                                                 |
-|     | Returns { stripe_size: 1MB, stripe_count: 4, OSTs: [1,2,3,0] }  |
+|     | Returns: { stripe_size: 1MB, stripe_count: 4, OSTs: } |
 |     v                                                                 |
 |  2. lov_pwrite / lov_pread (Parallel pthread Data Path)               |
-|     Slices logical offset across stripe boundaries -> parallel I/O:   |
+|     Splits file offsets at 1MB boundaries and writes concurrently:    |
 |                                                                       |
 |     +---> [0..1MB, 4..5MB] ---> OST-1/obj_200000400_1 (2.0 MB)        |
 |     +---> [1..2MB, 5..6MB] ---> OST-2/obj_200000400_1 (2.0 MB)        |
@@ -35,24 +37,57 @@ A user-space C11 prototype modeling disaggregated parallel filesystem architectu
 +-----------------------------------------------------------------------+
 ```
 
-## Build & Run
+---
 
-Requires `gcc` with C11/POSIX thread support and an `ext4` (or `xattr`-enabled) directory for the MDT.
+## Key Features
+
+* **Decoupled Metadata and Data:** The MDT only handles file creation and layout lookups, keeping metadata out of the bulk data path.
+* **Ext4 Extended Attribute Storage:** Uses `fsetxattr()` and `getxattr()` to persist striping metadata (`pmtds_layout_t`) directly on MDT inodes.
+* **Multi-Threaded Striping I/O:** Uses POSIX threads (`pthread`) with `pread()` and `pwrite()` to transfer stripe chunks across multiple OST directories concurrently.
+* **Hotspot Avoidance:** Rotates the starting OST index (`oid % total_osts`) when creating files so small, single-stripe files do not overload `OST-0`.
+
+---
+
+## Project Structure
+
+```text
+pmtdsfs/
+├── include/
+│   └── pmtds.h        # FID, stripe layout structs, and public API
+├── src/
+│   ├── mds.c          # MDT stub creation and Ext4 xattr layout storage
+│   ├── lov_io.c       # Offset-to-OST mapping and parallel pthread I/O
+│   └── main.c         # CLI tool (pmtdsctl) for setstripe, getstripe, read, write
+└── Makefile           # Strict C11 build (-Wall -Wextra -Werror -pedantic -pthread)
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+* `gcc` with C11 and POSIX threads (`-pthread`)
+* A Linux filesystem with `user.*` extended attributes enabled (such as `ext4` or `xfs`) for the MDT directory
+
+### Build and Run
 
 ```bash
+# 1. Compile the binary
 make
 
-# 1. Create a file striped across 4 OSTs with a 1 MB stripe size
+# 2. Create an 8MB random test file
+dd if=/dev/urandom of=/tmp/sample.bin bs=1M count=8 status=none
+
+# 3. Create a striped file layout (1MB stripe size across 4 OSTs)
 ./build/pmtdsctl ~/pmtds_cluster setstripe model_weights.bin 1048576 4
 
-# 2. Inspect the FID and stripe layout persisted in the MDT xattr
+# 4. Inspect the FID and target OSTs stored in the MDT xattr
 ./build/pmtdsctl ~/pmtds_cluster getstripe model_weights.bin
 
-# 3. Stripe an 8 MB payload in parallel across OST-0..3
-dd if=/dev/urandom of=/tmp/sample.bin bs=1M count=8 status=none
+# 5. Write the 8MB file in parallel across OST-0..3
 ./build/pmtdsctl ~/pmtds_cluster write model_weights.bin /tmp/sample.bin
 
-# 4. Reassemble from OSTs and verify SHA-256 integrity
+# 6. Read back from the OSTs and verify SHA-256 data integrity
 ./build/pmtdsctl ~/pmtds_cluster read model_weights.bin /tmp/restored.bin 8388608
 sha256sum /tmp/sample.bin /tmp/restored.bin
 ```
