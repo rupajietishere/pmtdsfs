@@ -21,9 +21,7 @@ int mds_create_file(const char *mdt_dir, const char *filename,
     snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
 
     int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
-    if (fd < 0) {
-        return -errno;
-    }
+    if (fd < 0) return -errno;
 
     pmtds_layout_t layout = {0};
     layout.fid.seq      = 0x200000400ULL;
@@ -44,27 +42,19 @@ int mds_create_file(const char *mdt_dir, const char *filename,
     }
 
     close(fd);
-    if (out_layout) {
-        *out_layout = layout;
-    }
+    if (out_layout) *out_layout = layout;
     return 0;
 }
 
 int mds_get_layout(const char *mdt_dir, const char *filename,
                    pmtds_layout_t *out_layout) {
-    if (!mdt_dir || !filename || !out_layout) {
-        return -EINVAL;
-    }
+    if (!mdt_dir || !filename || !out_layout) return -EINVAL;
 
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
 
     ssize_t n = getxattr(path, PMTDS_LOV_XATTR, out_layout, sizeof(*out_layout));
-    if (n < 0) {
-        return -errno;
-    }
-    if (n != sizeof(*out_layout)) {
-        return -EIO;
-    }
+    if (n < 0) return -errno;
+    if (n != sizeof(*out_layout)) return -EIO;
     return 0;
 }

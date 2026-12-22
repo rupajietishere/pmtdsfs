@@ -54,7 +54,6 @@ static void *ost_worker(void *arg) {
                     ? pwrite(fd, task->buf_ptr, task->len, (off_t)task->obj_offset)
                     : pread(fd, task->buf_ptr, task->len, (off_t)task->obj_offset);
     close(fd);
-
     task->result = (n < 0) ? -errno : n;
     return NULL;
 }
@@ -62,22 +61,13 @@ static void *ost_worker(void *arg) {
 static ssize_t dispatch_parallel_io(const char *ost_root, const pmtds_layout_t *layout,
                                     uint8_t *buf, size_t count, uint64_t file_offset,
                                     bool is_write) {
-    if (!ost_root || !layout || !buf || count == 0) {
-        return -EINVAL;
-    }
+    if (!ost_root || !layout || !buf || count == 0) return -EINVAL;
 
-    size_t num_tasks = 0;
-    size_t scanned = 0;
+    size_t num_tasks = 0, scanned = 0;
     while (scanned < count) {
-        uint32_t ost_id = 0;
-        uint64_t obj_off = 0;
-        size_t space = 0;
+        uint32_t ost_id; uint64_t obj_off; size_t space;
         map_offset_to_ost(layout, file_offset + scanned, &ost_id, &obj_off, &space);
-
-        size_t step = count - scanned;
-        if (step > space) {
-            step = space;
-        }
+        size_t step = (count - scanned > space) ? space : (count - scanned);
         scanned += step;
         num_tasks++;
     }
@@ -85,61 +75,38 @@ static ssize_t dispatch_parallel_io(const char *ost_root, const pmtds_layout_t *
     stripe_task_t *tasks = calloc(num_tasks, sizeof(stripe_task_t));
     pthread_t *threads   = calloc(num_tasks, sizeof(pthread_t));
     if (!tasks || !threads) {
-        free(tasks);
-        free(threads);
+        free(tasks); free(threads);
         return -ENOMEM;
     }
 
-    size_t offset_cursor = 0;
+    size_t cursor = 0;
     for (size_t i = 0; i < num_tasks; i++) {
-        uint32_t ost_id = 0;
-        uint64_t obj_off = 0;
-        size_t space = 0;
-        map_offset_to_ost(layout, file_offset + offset_cursor, &ost_id, &obj_off, &space);
-
-        size_t step = count - offset_cursor;
-        if (step > space) {
-            step = space;
-        }
+        uint32_t ost_id; uint64_t obj_off; size_t space;
+        map_offset_to_ost(layout, file_offset + cursor, &ost_id, &obj_off, &space);
+        size_t step = (count - cursor > space) ? space : (count - cursor);
 
         tasks[i] = (stripe_task_t){
-            .ost_root   = ost_root,
-            .fid        = layout->fid,
-            .ost_id     = ost_id,
-            .obj_offset = obj_off,
-            .buf_ptr    = buf + offset_cursor,
-            .len        = step,
-            .is_write   = is_write,
-            .result     = 0
+            .ost_root = ost_root, .fid = layout->fid, .ost_id = ost_id,
+            .obj_offset = obj_off, .buf_ptr = buf + cursor,
+            .len = step, .is_write = is_write, .result = 0
         };
-        offset_cursor += step;
+        cursor += step;
     }
 
     size_t spawned = 0;
     for (; spawned < num_tasks; spawned++) {
-        if (pthread_create(&threads[spawned], NULL, ost_worker, &tasks[spawned]) != 0) {
-            break;
-        }
+        if (pthread_create(&threads[spawned], NULL, ost_worker, &tasks[spawned]) != 0) break;
     }
-
-    for (size_t i = 0; i < spawned; i++) {
-        pthread_join(threads[i], NULL);
-    }
+    for (size_t i = 0; i < spawned; i++) pthread_join(threads[i], NULL);
 
     ssize_t total = 0;
     for (size_t i = 0; i < spawned; i++) {
-        if (tasks[i].result < 0) {
-            total = tasks[i].result;
-            break;
-        }
+        if (tasks[i].result < 0) { total = tasks[i].result; break; }
         total += tasks[i].result;
-        if ((size_t)tasks[i].result < tasks[i].len) {
-            break;
-        }
+        if ((size_t)tasks[i].result < tasks[i].len) break;
     }
 
-    free(threads);
-    free(tasks);
+    free(threads); free(tasks);
     return total;
 }
 
