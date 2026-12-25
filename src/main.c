@@ -94,6 +94,16 @@ int main(int argc, char **argv) {
         int rc = mds_create_file(mdt_dir, file, (uint32_t)strtoul(argv[4], NULL, 10),
                                  (uint32_t)strtoul(argv[5], NULL, 10), TOTAL_OSTS, &layout);
         if (rc != 0) { fprintf(stderr, "setstripe error: %s\n", strerror(-rc)); return 1; }
+        for (uint32_t i = 0; i < layout.stripe_count; i++) {
+            char obj[512];
+            snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                     layout.ost_indices[i],
+                     (unsigned long long)layout.fid.seq, layout.fid.oid);
+            FILE *o = fopen(obj, "ab");
+            if (!o) { fprintf(stderr, "OST-%u create %s: %s\n",
+                              layout.ost_indices[i], obj, strerror(errno)); return 1; }
+            fclose(o);
+        }
         print_layout(file, &layout);
         return 0;
     }

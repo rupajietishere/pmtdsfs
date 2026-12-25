@@ -51,11 +51,29 @@ static void *ost_worker(void *arg) {
         return NULL;
     }
 
-    ssize_t n = task->is_write
-                    ? pwrite(fd, task->buf_ptr, task->len, (off_t)task->obj_offset)
-                    : pread(fd, task->buf_ptr, task->len, (off_t)task->obj_offset);
+    size_t done = 0;
+    while (done < task->len) {
+        ssize_t n = task->is_write
+            ? pwrite(fd, task->buf_ptr + done, task->len - done,
+                     (off_t)(task->obj_offset + done))
+            : pread(fd, task->buf_ptr + done, task->len - done,
+                    (off_t)(task->obj_offset + done));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            task->result = -errno;
+            close(fd);
+            return NULL;
+        }
+        if (n == 0) {
+            if (task->is_write) { task->result = -EIO; close(fd); return NULL; }
+            memset(task->buf_ptr + done, 0, task->len - done);
+            done = task->len;
+            break;
+        }
+        done += (size_t)n;
+    }
     close(fd);
-    task->result = (n < 0) ? -errno : n;
+    task->result = (ssize_t)done;
     return NULL;
 }
 

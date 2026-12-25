@@ -48,4 +48,11 @@ if $BIN "$ROOT/cl2" read f.txt "$ROOT/f.out" 2>/dev/null; then
 fi
 mv "$ROOT/saved_obj" "$OBJ"
 
+$BIN "$ROOT/cl" setstripe sparse.txt 4 2 >/dev/null
+printf 'XYZ' > "$ROOT/xyz.txt"
+$BIN "$ROOT/cl" pwrite sparse.txt "$ROOT/xyz.txt" 10 >/dev/null
+$BIN "$ROOT/cl" read sparse.txt "$ROOT/sp.out" >/dev/null
+printf '\0\0\0\0\0\0\0\0\0\0XYZ' > "$ROOT/sp.exp"
+cmp "$ROOT/sp.exp" "$ROOT/sp.out"
+
 echo "ALL TESTS PASSED"
