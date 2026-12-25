@@ -1,17 +1,18 @@
-# pmtdsfs: Persistent Memory Tiered Distributed Storage File System
+# pmtdsfs: Parallel Multi-Target Distributed Storage File System
 
-**pmtdsfs** is a high-performance distributed storage file system prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). Modeled directly after **Lustre** and **DDN EXAScaler**, it implements Lustre-style **File Identifiers (FIDs)** (`[seq:oid:ver]`), decoupled metadata (`MDT`) and striped object storage (`OST-0`..`OST-N`), online layout migration (`restripe`), and bidirectional `fsck` self-healing via `pmtdsctl`.
+**pmtdsfs** is a high-performance disaggregated storage file system prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). Modeled directly after **Lustre** and **DDN EXAScaler**, it decouples metadata control (`mdt/` via Ext4 extended attributes) from parallel striped data I/O (`OST-0`..`OST-N` via concurrent POSIX threads) and provides a full Lustre-inspired CLI (`pmtdsctl`).
 
 ---
 
 ## Key Capabilities
 
-* **Lustre-Style FID & Decoupled MDT/OST Architecture:** Assigns structured 128-bit style File Identifiers (`[0x200000400:0x1:0x0]`) and separates namespace/layout metadata (`mdt/`) from striped object storage across multiple Object Storage Targets (`OST-0`, `OST-1`, ...).
-* **LOV Striping & Online Restriping (`restripe`):** Supports configurable `stripe_size` and `stripe_count` via `setstripe`, rotating target placement (`OST-1, OST-2`), and live data re-striping with atomic FID sequence increment (`0x1` -> `0x2`) and verified checksum invariance (`cksum`).
-* **Sparse File & Logical vs. Allocated Space Accounting:** Implements `write`, `read`, `pwrite`, `pread`, `append`, and `truncate` with sparse hole semantics, accurately tracking both logical file size and physical allocated OST bytes in `df`.
-* **LFSCK-Style Consistency & Self-Healing (`fsck` / `fsck repair`):** Cross-checks MDT metadata entries against OST backing objects to detect orphaned objects and missing stripe components, repairing cluster state automatically.
-* **Hardened Input & Path Security:** Rejects directory traversal (`../`), internal metadata dotfile collisions (`.next_oid`), negative offsets, and integer overflows.
-* **Strict C11 & Sanitizer Verified:** Compiled cleanly with `-Wall -Wextra -Werror -pedantic` and validated under AddressSanitizer (`-fsanitize=address`) and UndefinedBehaviorSanitizer (`-fsanitize=undefined`).
+* **Decoupled MDT / OST Control & Data Paths:** Separates namespace management and layout persistence (`mdt/` in `src/mds.c`) from parallel striped object I/O (`ost*` in `src/lov_io.c`) to eliminate single-server I/O bottlenecks.
+* **Ext4 Extended Attribute (`fsetxattr` / `getxattr`) Layout Persistence:** Assigns Lustre-style File Identifiers (`[0x200000400:0x1:0x0]`) and persists LOV stripe descriptors directly onto MDT file inodes using POSIX extended attributes (`trusted.lov` / `user.lov` style), mirroring Lustre `ldiskfs` behavior.
+* **Concurrent `pthread` Parallel Data Fan-Out:** Fans out parallel worker threads using offset-safe `pread` and `pwrite` calls across byte boundaries to distribute object chunks (`obj_<oid>_<idx>`) concurrently across target OSTs.
+* **Hotspot Avoidance & Online Restriping (`restripe`):** Rotates the starting target index (`OST-1, OST-2, ...`) so small files do not overload `OST-0`, and supports live layout migration (`restripe`) with atomic FID OID increments (`0x1` -> `0x2`) and verified `cksum` invariance.
+* **Sparse File Semantics & Space Accounting (`df`):** Supports sparse `pwrite` holes and `truncate` expansion/shrinking, separately tracking `logical` file size and physical `allocated` OST storage in `df`.
+* **LFSCK-Style Consistency & Self-Healing (`fsck` / `fsck repair`):** Cross-checks MDT inode layout attributes against OST backing objects to detect and repair orphaned objects or missing stripe components.
+* **Hardened Security & Sanitizer Verified:** Rejects path traversal (`../`), internal metadata dotfile collisions (`.next_oid`), negative offsets, and integer overflows; compiled cleanly with `-Wall -Wextra -Werror -pedantic` and validated under ASan and UBSan (`make sanitize`).
 
 ---
 
@@ -21,12 +22,12 @@
 pmtdsfs/
 ├── include/          # Data structures and interfaces for MDS, FIDs, LOV layouts, and OST I/O
 ├── src/
-│   ├── mds.c         # Metadata Server (MDT namespace, FID allocator, layout attributes, fsck)
-│   ├── lov_io.c      # Logical Object Volume (LOV) striping, sparse I/O, restripe, and checksums
+│   ├── mds.c         # Metadata Server (MDT namespace, FID allocator, xattr layout EAs, fsck)
+│   ├── lov_io.c      # Logical Object Volume (LOV) concurrent pthread striping, sparse I/O, restripe
 │   └── main.c        # pmtdsctl CLI command parser and dispatcher
 ├── scripts/          # Helper automation scripts
 ├── tests/
-│   └── smoke.sh      # Comprehensive end-to-end functional, fault-injection, and security test suite
+│   └── smoke.sh      # End-to-end functional, fault-injection, and security verification suite
 └── Makefile          # C11 release, smoke test, and ASan/UBSan build targets
 ```
 
@@ -38,13 +39,13 @@ pmtdsfs mirrors the decoupled control and data path design of **Lustre / DDN EXA
 
 | pmtdsfs Component | Lustre / DDN Equivalent | Role & Architectural Responsibility |
 | :--- | :--- | :--- |
-| **`src/mds.c` (`mdt/`)** | **MDS / MDT** *(Metadata Server & Target)* | Manages namespace entries, allocates sequence/OID File Identifiers (`[0x200000400:0x1:0x0]`), and stores stripe layout descriptors. |
-| **`src/lov_io.c`** | **LOV / OSC** *(Logical Object Volume & Client)* | Translates logical file offsets into `(ost_index, object_offset)` pairs, handles multi-OST striping, sparse zero-fill reads, and `restripe` migrations. |
-| **`OST-0` .. `OST-N`** | **OST** *(Object Storage Targets)* | Independent storage targets holding striped data objects for parallel bandwidth scaling and balanced target utilization. |
+| **`src/mds.c` (`mdt/` + `xattr`)** | **MDS / MDT (`ldiskfs` EAs)** | Manages namespace entries, allocates FIDs (`[0x200000400:0x1:0x0]`), and persists LOV stripe layouts directly on MDT inodes via `fsetxattr` / `getxattr`. |
+| **`src/lov_io.c` (`pthreads`)** | **LOV / OSC** *(Logical Object Volume & Client)* | Translates logical file offsets into `(ost_index, object_offset)` pairs and fans out concurrent `pread` / `pwrite` threads across target OSTs. |
+| **`OST-0` .. `OST-N`** | **OST** *(Object Storage Targets)* | Independent storage targets holding striped data objects (`obj_<oid>_<idx>`) with rotating start indices to avoid `OST-0` hotspots. |
 | **`pmtdsctl setstripe / getstripe`** | **`lfs setstripe` / `lfs getstripe`** | Configures per-file `stripe_size` and `stripe_count` on creation and inspects FIDs and target OST mappings. |
 | **`pmtdsctl restripe`** | **`lfs migrate`** | Re-layouts existing file data across a new stripe geometry, incrementing the FID OID (`0x1` -> `0x2`) while preserving byte-for-byte checksums. |
 | **`pmtdsctl fsck [repair]`** | **`lfsck` (OI Scrub & Layout Verification)** | Verifies MDT-to-OST object consistency (`files`, `objects`, `errors`, `fixed`) and repairs orphan or missing object anomalies. |
-| **`pmtdsctl df`** | **`lfs df`** | Reports per-target object counts alongside logical and allocated byte usage across `OST-N` and `MDT`. |
+| **`pmtdsctl df`** | **`lfs df`** | Reports per-target object counts alongside `logical` and `allocated` byte usage across `OST-N` and `MDT`. |
 
 ### Architecture Diagram
 
@@ -57,14 +58,14 @@ pmtdsfs mirrors the decoupled control and data path design of **Lustre / DDN EXA
                               |
          +--------------------+--------------------+
 
-         | (1) FID & Layout Lookup                 | (2) Striped Chunk I/O
+         | (1) FID & xattr Layout Lookup           | (2) Concurrent pthread pread/pwrite
          v                                         v
 +------------------------+            +-----------------------------+
 
 |   MDS / MDT (mds.c)    |            |   LOV Stripe Engine         |
 |  +------------------+  |            |        (lov_io.c)           |
 |  | FID [seq:oid:ver]|  |            +---+---------+---------+-----+
-|  | & Layout EAs     |  |                |         |         |
+|  | fsetxattr/getxattr| |                |         |         |
 |  +------------------+  |                v         v         v
 +------------------------+            +-------+ +-------+ +-------+
 
@@ -79,8 +80,7 @@ pmtdsfs mirrors the decoupled control and data path design of **Lustre / DDN EXA
 
 ### Compilation & Verification
 ```bash
-git clone https://github.comrupajietishere/pmtdsfs.git
-
+git clone git@github.com:rupajietishere/pmtdsfs.git
 cd pmtdsfs
 
 # Build optimized C11 binary (build/pmtdsctl)
@@ -144,7 +144,7 @@ ALL TESTS PASSED
 ```
 
 ### Scenarios Verified in `tests/smoke.sh`
-* **Multi-OST Striped I/O:** Verified 10 MiB+ (`10,485,763` bytes) random binary transfers across 4 OSTs with 1 MiB stripes (`cmp` byte-exact match).
+* **Multi-OST Parallel Striped I/O:** Verified 10 MiB+ (`10,485,763` bytes) random binary transfers across 4 OSTs with 1 MiB stripes (`cmp` byte-exact match).
 * **Sparse Files & Partial Offsets:** Verified `pwrite` at non-zero offsets creating zero-filled sparse holes, `pread` boundary reads past EOF, and `truncate` both shrinking and extending files.
 * **Online Restriping Integrity:** Verified `restripe` across changing geometries (`4x2 -> 3x3 -> 5x2`) with identical `cksum` digests before and after migration.
 * **Fault Injection & `fsck repair`:** Simulated missing OST stripe objects (`obj_*`) and injected orphaned objects (`obj_deadbeef_998`), confirming `fsck` detects both anomalies and `fsck repair` restores cluster consistency.
@@ -156,11 +156,15 @@ ALL TESTS PASSED
 
 If you are reviewing this project in the context of **DataDirect Networks (DDN)** or parallel file system engineering, here are the core distributed storage problems addressed in this C11 codebase:
 
-1. **Lustre-Authentic FID & LOV Striping (`src/mds.c`, `src/lov_io.c`):**
-   * Implements structured File Identifiers (`[0x200000400:0x1:0x0]`), rotating target OST selection (`OST-1, OST-2`) to avoid OST-0 hotspots, and exact stripe-to-OST offset math for unaligned and multi-stripe spanning I/O.
-2. **Atomic Online Layout Migration (`restripe`):**
+1. **Lustre-Authentic FID & Extended Attribute Metadata (`src/mds.c`):**
+   * Implements structured File Identifiers (`[0x200000400:0x1:0x0]`) and persists LOV striping layouts directly onto MDT file inodes using `fsetxattr` and `getxattr`, mirroring how Lustre `ldiskfs` decouples metadata lookups from bulk object I/O.
+2. **Concurrent `pthread` LOV Striping & Hotspot Avoidance (`src/lov_io.c`):**
+   * Fans out parallel POSIX threads using offset-safe `pread` and `pwrite` calls across stripe boundaries while rotating the starting OST index (`OST-1, OST-2`) to avoid `OST-0` hotspots.
+3. **Atomic Online Layout Migration (`restripe`):**
+
+cat << 'EOF' >> README.md
    * Re-stripes live datasets across different stripe sizes and target counts while allocating a new FID OID (`0x1` -> `0x2`) and preserving byte-for-byte `cksum` integrity (`6cd3d9c3`), mirroring Lustre `lfs migrate` workflows.
-3. **Storage Consistency & Self-Healing (`fsck` / `fsck repair`):**
-   * Implements bidirectional verification between MDT metadata entries and OST backing objects, catching and repairing split-brain states caused by orphaned objects or missing stripe targets.
-4. **Defensive Systems Programming in C11:**
+4. **Storage Consistency & Self-Healing (`fsck` / `fsck repair`):**
+   * Implements bidirectional verification between MDT inode xattrs and OST backing objects, catching and repairing split-brain states caused by orphaned objects or missing stripe targets.
+5. **Defensive Systems Programming in C11:**
    * Enforces strict path canonicalization, overflow-safe integer parsing, `-Wall -Wextra -Werror -pedantic` compilation, and clean execution under ASan and UBSan.
