@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+BIN=./build/pmtdsctl
+ROOT=$(mktemp -d)
+trap 'rm -rf "$ROOT"' EXIT
+
+printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' > "$ROOT/in.txt"
+$BIN "$ROOT/cl" setstripe a.txt 4 2 >/dev/null
+$BIN "$ROOT/cl" write a.txt "$ROOT/in.txt" >/dev/null
+$BIN "$ROOT/cl" read a.txt "$ROOT/out.txt" >/dev/null
+cmp "$ROOT/in.txt" "$ROOT/out.txt"
+
+printf 'HELLO' > "$ROOT/in2.txt"
+$BIN "$ROOT/cl" write a.txt "$ROOT/in2.txt" >/dev/null
+$BIN "$ROOT/cl" read a.txt "$ROOT/out2.txt" >/dev/null
+cmp "$ROOT/in2.txt" "$ROOT/out2.txt"
+
+$BIN "$ROOT/cl" setstripe hole.txt 4 2 >/dev/null
+printf 'XYZ' > "$ROOT/xyz.txt"
+$BIN "$ROOT/cl" pwrite hole.txt "$ROOT/xyz.txt" 10 >/dev/null
+$BIN "$ROOT/cl" read hole.txt "$ROOT/hole.out" >/dev/null
+printf '\0\0\0\0\0\0\0\0\0\0XYZ' > "$ROOT/hole.exp"
+cmp "$ROOT/hole.exp" "$ROOT/hole.out"
+
+head -c 10485763 /dev/urandom > "$ROOT/big.bin"
+$BIN "$ROOT/cl" setstripe big.bin 1048576 4 >/dev/null
+$BIN "$ROOT/cl" write big.bin "$ROOT/big.bin" >/dev/null
+$BIN "$ROOT/cl" read big.bin "$ROOT/big.out" >/dev/null
+cmp "$ROOT/big.bin" "$ROOT/big.out"
+
+$BIN "$ROOT/cl" rm a.txt >/dev/null
+$BIN "$ROOT/cl" ls | grep -q 'hole.txt'
+if $BIN "$ROOT/cl" ls | grep -q 'a.txt'; then echo "rm failed"; exit 1; fi
+
+echo "ALL TESTS PASSED"

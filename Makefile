@@ -10,3 +10,7 @@ build/pmtdsctl: $(SRC)
 
 clean:
 	rm -rf build
+
+.PHONY: test
+test: all
+	./tests/smoke.sh
