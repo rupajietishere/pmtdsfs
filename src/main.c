@@ -24,6 +24,16 @@ static void ensure_cluster_dirs(const char *root) {
 }
 
 
+static int parse_u64(const char *s, uint64_t *out) {
+    if (!s || s[0] < '0' || s[0] > '9') return -1;
+    errno = 0;
+    char *end = NULL;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno == ERANGE || !end || *end != '\0') return -1;
+    *out = (uint64_t)v;
+    return 0;
+}
+
 static int truncate_objects(const char *root, const pmtds_layout_t *layout,
                             uint64_t size) {
     uint64_t cycle = (uint64_t)layout->stripe_size * layout->stripe_count;
@@ -119,9 +129,14 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(cmd, "setstripe") == 0 && argc >= 6) {
+        uint64_t stripe_size, stripe_count;
+        if (parse_u64(argv[4], &stripe_size) != 0 || stripe_size > UINT32_MAX ||
+            parse_u64(argv[5], &stripe_count) != 0 || stripe_count > UINT32_MAX) {
+            fprintf(stderr, "invalid stripe argument\n"); return 1;
+        }
         pmtds_layout_t layout;
-        int rc = mds_create_file(mdt_dir, file, (uint32_t)strtoul(argv[4], NULL, 10),
-                                 (uint32_t)strtoul(argv[5], NULL, 10), TOTAL_OSTS, &layout);
+        int rc = mds_create_file(mdt_dir, file, (uint32_t)stripe_size,
+                                 (uint32_t)stripe_count, TOTAL_OSTS, &layout);
         if (rc != 0) { fprintf(stderr, "setstripe error: %s\n", strerror(-rc)); return 1; }
         for (uint32_t i = 0; i < layout.stripe_count; i++) {
             char obj[512];
@@ -146,7 +161,10 @@ int main(int argc, char **argv) {
     }
 
     if (strcmp(cmd, "truncate") == 0 && argc >= 5) {
-        uint64_t size = strtoull(argv[4], NULL, 10);
+        uint64_t size;
+        if (parse_u64(argv[4], &size) != 0) {
+            fprintf(stderr, "invalid size: %s\n", argv[4]); return 1;
+        }
         pmtds_layout_t layout;
         int rc = mds_get_layout(mdt_dir, file, &layout);
         if (rc != 0) { fprintf(stderr, "truncate error: %s\n", strerror(-rc)); return 1; }
@@ -159,7 +177,10 @@ int main(int argc, char **argv) {
 
     bool is_pwrite = (strcmp(cmd, "pwrite") == 0);
     if ((strcmp(cmd, "write") == 0 || is_pwrite) && argc >= 5) {
-        uint64_t offset = (is_pwrite && argc >= 6) ? strtoull(argv[5], NULL, 10) : 0;
+        uint64_t offset = 0;
+        if (is_pwrite && argc >= 6 && parse_u64(argv[5], &offset) != 0) {
+            fprintf(stderr, "invalid offset: %s\n", argv[5]); return 1;
+        }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
         FILE *in = fopen(argv[4], "rb");
@@ -187,14 +208,20 @@ int main(int argc, char **argv) {
 
     bool is_pread = (strcmp(cmd, "pread") == 0);
     if ((strcmp(cmd, "read") == 0 || is_pread) && argc >= 5) {
-        uint64_t offset = (is_pread && argc >= 6) ? strtoull(argv[5], NULL, 10) : 0;
+        uint64_t offset = 0;
+        if (is_pread && argc >= 6 && parse_u64(argv[5], &offset) != 0) {
+            fprintf(stderr, "invalid offset: %s\n", argv[5]); return 1;
+        }
         int len_arg = is_pread ? 6 : 5;
         uint64_t fsize = 0;
         if (mds_get_size(mdt_dir, file, &fsize) != 0) return 1;
         size_t len = (offset < fsize) ? (size_t)(fsize - offset) : 0;
         if (argc > len_arg) {
-            size_t want = (size_t)strtoull(argv[len_arg], NULL, 10);
-            if (want < len) len = want;
+            uint64_t want;
+            if (parse_u64(argv[len_arg], &want) != 0) {
+                fprintf(stderr, "invalid length: %s\n", argv[len_arg]); return 1;
+            }
+            if (want < len) len = (size_t)want;
         }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;

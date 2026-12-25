@@ -91,4 +91,17 @@ if $BIN "$ROOT/cl" rm ../evil.txt 2>/dev/null; then
     echo "rm traversal should fail"; exit 1
 fi
 
+for bad in "-5" "4x" "99999999999999999999999" ""; do
+    if $BIN "$ROOT/cl" truncate ow.txt "$bad" 2>/dev/null; then
+        echo "truncate '$bad' should fail"; exit 1
+    fi
+done
+if $BIN "$ROOT/cl" setstripe bad.txt 4x 2 2>/dev/null; then
+    echo "setstripe 4x should fail"; exit 1
+fi
+test ! -e "$ROOT/cl/mdt/bad.txt"
+if $BIN "$ROOT/cl" pwrite ow.txt "$ROOT/short.txt" -1 2>/dev/null; then
+    echo "pwrite -1 should fail"; exit 1
+fi
+
 echo "ALL TESTS PASSED"
