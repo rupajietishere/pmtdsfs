@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -86,5 +87,21 @@ int mds_get_layout(const char *mdt_dir, const char *filename,
     ssize_t n = getxattr(path, PMTDS_LOV_XATTR, out_layout, sizeof(*out_layout));
     if (n < 0) return -errno;
     if (n != sizeof(*out_layout)) return -EIO;
+    return 0;
+}
+
+int mds_set_size(const char *mdt_dir, const char *filename, uint64_t size) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
+    if (truncate(path, (off_t)size) != 0) return -errno;
+    return 0;
+}
+
+int mds_get_size(const char *mdt_dir, const char *filename, uint64_t *out_size) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
+    struct stat st;
+    if (stat(path, &st) != 0) return -errno;
+    *out_size = (uint64_t)st.st_size;
     return 0;
 }

@@ -27,6 +27,8 @@ int     mds_create_file(const char *mdt_dir, const char *filename,
                         uint32_t total_osts, pmtds_layout_t *out_layout);
 int     mds_get_layout(const char *mdt_dir, const char *filename,
                        pmtds_layout_t *out_layout);
+int     mds_set_size(const char *mdt_dir, const char *filename, uint64_t size);
+int     mds_get_size(const char *mdt_dir, const char *filename, uint64_t *out_size);
 ssize_t lov_pwrite(const char *ost_root, const pmtds_layout_t *layout,
                    const void *buf, size_t count, uint64_t file_offset);
 ssize_t lov_pread(const char *ost_root, const pmtds_layout_t *layout,

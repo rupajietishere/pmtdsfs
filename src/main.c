@@ -73,12 +73,19 @@ int main(int argc, char **argv) {
         ssize_t w = lov_pwrite(root, &layout, buf, (size_t)sz, 0);
         free(buf);
         if (w < 0) return 1;
+        if (mds_set_size(mdt_dir, file, (uint64_t)w) != 0) return 1;
         printf("Striped %zd bytes across %u OSTs\n", w, layout.stripe_count);
         return 0;
     }
 
-    if (strcmp(cmd, "read") == 0 && argc >= 6) {
-        size_t len = (size_t)strtoull(argv[5], NULL, 10);
+    if (strcmp(cmd, "read") == 0 && argc >= 5) {
+        uint64_t fsize = 0;
+        if (mds_get_size(mdt_dir, file, &fsize) != 0) return 1;
+        size_t len = (size_t)fsize;
+        if (argc >= 6) {
+            size_t want = (size_t)strtoull(argv[5], NULL, 10);
+            if (want < len) len = want;
+        }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
         uint8_t *buf = calloc(1, len);
