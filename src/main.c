@@ -102,7 +102,7 @@ static int valid_name(const char *s) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -292,6 +292,50 @@ int main(int argc, char **argv) {
             fprintf(stderr, "mv error: %s\n", strerror(errno)); return 1;
         }
         printf("Renamed %s to %s\n", file, argv[4]);
+        return 0;
+    }
+
+    if (strcmp(cmd, "cp") == 0 && argc >= 5) {
+        if (!valid_name(argv[4])) {
+            fprintf(stderr, "invalid filename: %s\n", argv[4]); return 1;
+        }
+        pmtds_layout_t src_layout, dst_layout;
+        uint64_t fsize = 0;
+        if (mds_get_layout(mdt_dir, file, &src_layout) != 0 ||
+            mds_get_size(mdt_dir, file, &fsize) != 0) {
+            fprintf(stderr, "cp error: cannot read %s\n", file); return 1;
+        }
+        int rc = mds_create_file(mdt_dir, argv[4], src_layout.stripe_size,
+                                 src_layout.stripe_count, TOTAL_OSTS, &dst_layout);
+        if (rc != 0) { fprintf(stderr, "cp error: %s\n", strerror(-rc)); return 1; }
+        for (uint32_t i = 0; i < dst_layout.stripe_count; i++) {
+            char obj[512];
+            if (snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                         dst_layout.ost_indices[i],
+                         (unsigned long long)dst_layout.fid.seq,
+                         dst_layout.fid.oid) >= (int)sizeof(obj)) return 1;
+            FILE *o = fopen(obj, "ab");
+            if (!o) { perror(obj); return 1; }
+            fclose(o);
+        }
+        uint8_t *buf = malloc(65536);
+        if (!buf) return 1;
+        uint64_t done = 0;
+        int failed = 0;
+        while (done < fsize && !failed) {
+            size_t want = (fsize - done < 65536) ? (size_t)(fsize - done) : 65536;
+            ssize_t n = lov_pread(root, &src_layout, buf, want, done);
+            if (n <= 0 || lov_pwrite(root, &dst_layout, buf, (size_t)n, done) != n)
+                failed = 1;
+            else
+                done += (uint64_t)n;
+        }
+        free(buf);
+        if (failed || mds_set_size(mdt_dir, argv[4], fsize) != 0) {
+            fprintf(stderr, "cp error: copy failed\n"); return 1;
+        }
+        printf("Copied %s to %s (%llu bytes)\n", file, argv[4],
+               (unsigned long long)fsize);
         return 0;
     }
 

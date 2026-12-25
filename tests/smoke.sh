@@ -141,4 +141,12 @@ $BIN "$ROOT/cl" fsck >/dev/null
 $BIN "$ROOT/cl" df | grep -q "^OST-0:"
 $BIN "$ROOT/cl" df | grep -q "^MDT:"
 
+$BIN "$ROOT/cl" cp mvdst.txt cp.txt >/dev/null
+$BIN "$ROOT/cl" read cp.txt "$ROOT/cp.out" >/dev/null
+cmp "$ROOT/ow.exp" "$ROOT/cp.out"
+if $BIN "$ROOT/cl" cp mvdst.txt cp.txt 2>/dev/null; then
+    echo "cp onto existing should fail"; exit 1
+fi
+$BIN "$ROOT/cl" fsck >/dev/null
+
 echo "ALL TESTS PASSED"

@@ -114,6 +114,7 @@ Filenames are flat (no `/`, no leading `.`); `setstripe` and `mv` refuse to over
 | `pread <file> <local> <offset> [length]` | Read from a byte offset |
 | `truncate <file> <size>` | Grow (zero-filled) or shrink the file |
 | `mv <old> <new>` | Rename, keeping FID and stripe objects |
+| `cp <src> <dst>` | Copy to a new FID with the same stripe geometry |
 | `rm <file>` | Delete metadata and all stripe objects |
 | `fsck [repair]` | Check missing/oversized/orphan objects, optionally fix them |
 
