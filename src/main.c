@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +35,7 @@ static void print_layout(const char *filename, const pmtds_layout_t *l) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|read> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -105,7 +106,9 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (strcmp(cmd, "write") == 0 && argc >= 5) {
+    bool is_pwrite = (strcmp(cmd, "pwrite") == 0);
+    if ((strcmp(cmd, "write") == 0 || is_pwrite) && argc >= 5) {
+        uint64_t offset = (is_pwrite && argc >= 6) ? strtoull(argv[5], NULL, 10) : 0;
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
         FILE *in = fopen(argv[4], "rb");
@@ -116,10 +119,16 @@ int main(int argc, char **argv) {
         uint8_t *buf = malloc((size_t)sz);
         if (!buf || fread(buf, 1, (size_t)sz, in) != (size_t)sz) { fclose(in); free(buf); return 1; }
         fclose(in);
-        ssize_t w = lov_pwrite(root, &layout, buf, (size_t)sz, 0);
+        ssize_t w = lov_pwrite(root, &layout, buf, (size_t)sz, offset);
         free(buf);
         if (w < 0) return 1;
-        if (mds_set_size(mdt_dir, file, (uint64_t)w) != 0) return 1;
+        uint64_t new_size = offset + (uint64_t)w;
+        if (is_pwrite) {
+            uint64_t old_size = 0;
+            mds_get_size(mdt_dir, file, &old_size);
+            if (old_size > new_size) new_size = old_size;
+        }
+        if (mds_set_size(mdt_dir, file, new_size) != 0) return 1;
         printf("Striped %zd bytes across %u OSTs\n", w, layout.stripe_count);
         return 0;
     }
