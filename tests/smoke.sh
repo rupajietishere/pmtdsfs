@@ -80,4 +80,15 @@ fi
 $BIN "$ROOT/cl" read ow.txt "$ROOT/ow2.out" >/dev/null
 cmp "$ROOT/ow.exp" "$ROOT/ow2.out"
 
+if $BIN "$ROOT/cl" setstripe ../evil.txt 4 1 2>/dev/null; then
+    echo "path traversal should fail"; exit 1
+fi
+test ! -e "$ROOT/evil.txt"
+if $BIN "$ROOT/cl" setstripe .next_oid 4 1 2>/dev/null; then
+    echo "dotfile should fail"; exit 1
+fi
+if $BIN "$ROOT/cl" rm ../evil.txt 2>/dev/null; then
+    echo "rm traversal should fail"; exit 1
+fi
+
 echo "ALL TESTS PASSED"

@@ -65,6 +65,10 @@ int main(int argc, char **argv) {
     }
 
     const char *root = argv[1], *cmd = argv[2], *file = (argc >= 4) ? argv[3] : NULL;
+    if (file && (file[0] == '\0' || file[0] == '.' || strchr(file, '/') != NULL)) {
+        fprintf(stderr, "invalid filename: %s\n", file);
+        return 1;
+    }
     ensure_cluster_dirs(root);
 
     char mdt_dir[512];
