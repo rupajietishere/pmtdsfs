@@ -104,4 +104,22 @@ if $BIN "$ROOT/cl" pwrite ow.txt "$ROOT/short.txt" -1 2>/dev/null; then
     echo "pwrite -1 should fail"; exit 1
 fi
 
+$BIN "$ROOT/cl" fsck >/dev/null
+touch "$ROOT/cl/ost0/obj_deadbeef_999"
+if $BIN "$ROOT/cl" fsck >/dev/null; then
+    echo "fsck should catch orphan"; exit 1
+fi
+rm "$ROOT/cl/ost0/obj_deadbeef_999"
+OBJ=$(ls "$ROOT"/cl/ost*/obj_* | head -1)
+mv "$OBJ" "$OBJ.away"
+if $BIN "$ROOT/cl" fsck >/dev/null; then
+    echo "fsck should catch missing object"; exit 1
+fi
+touch "$ROOT/cl/ost1/obj_deadbeef_998"
+$BIN "$ROOT/cl" fsck repair >/dev/null
+test ! -e "$ROOT/cl/ost1/obj_deadbeef_998"
+test -e "$OBJ"
+$BIN "$ROOT/cl" fsck >/dev/null
+rm -f "$OBJ.away"
+
 echo "ALL TESTS PASSED"

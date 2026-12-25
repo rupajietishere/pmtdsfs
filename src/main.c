@@ -34,17 +34,23 @@ static int parse_u64(const char *s, uint64_t *out) {
     return 0;
 }
 
+static uint64_t obj_size_for(const pmtds_layout_t *layout, uint32_t slot,
+                             uint64_t size) {
+    uint64_t cycle = (uint64_t)layout->stripe_size * layout->stripe_count;
+    uint64_t obj_size = (size / cycle) * layout->stripe_size;
+    uint64_t rem = size % cycle;
+    uint64_t slot_start = (uint64_t)slot * layout->stripe_size;
+    if (rem > slot_start) {
+        uint64_t extra = rem - slot_start;
+        obj_size += extra < layout->stripe_size ? extra : layout->stripe_size;
+    }
+    return obj_size;
+}
+
 static int truncate_objects(const char *root, const pmtds_layout_t *layout,
                             uint64_t size) {
-    uint64_t cycle = (uint64_t)layout->stripe_size * layout->stripe_count;
     for (uint32_t i = 0; i < layout->stripe_count; i++) {
-        uint64_t obj_size = (size / cycle) * layout->stripe_size;
-        uint64_t rem = size % cycle;
-        uint64_t slot_start = (uint64_t)i * layout->stripe_size;
-        if (rem > slot_start) {
-            uint64_t extra = rem - slot_start;
-            obj_size += extra < layout->stripe_size ? extra : layout->stripe_size;
-        }
+        uint64_t obj_size = obj_size_for(layout, i, size);
         char obj[512];
         snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
                  layout->ost_indices[i],
@@ -68,9 +74,30 @@ static void print_layout(const char *filename, const pmtds_layout_t *l) {
     }
 }
 
+static int obj_referenced(const char *mdt_dir, uint32_t ost, const char *name) {
+    DIR *d = opendir(mdt_dir);
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        pmtds_layout_t layout;
+        if (mds_get_layout(mdt_dir, e->d_name, &layout) != 0) continue;
+        for (uint32_t i = 0; i < layout.stripe_count; i++) {
+            char expect[128];
+            snprintf(expect, sizeof(expect), "obj_%llx_%u",
+                     (unsigned long long)layout.fid.seq, layout.fid.oid);
+            if (layout.ost_indices[i] == ost && strcmp(expect, name) == 0)
+                found = 1;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|fsck|stat|rm|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -83,6 +110,95 @@ int main(int argc, char **argv) {
 
     char mdt_dir[512];
     snprintf(mdt_dir, sizeof(mdt_dir), "%s/mdt", root);
+
+    if (strcmp(cmd, "fsck") == 0) {
+        int repair = (file && strcmp(file, "repair") == 0);
+        if (file && !repair) {
+            fprintf(stderr, "usage: fsck [repair]\n"); return 1;
+        }
+        int errors = 0, files = 0, objects = 0, fixed = 0;
+        DIR *d = opendir(mdt_dir);
+        if (!d) { perror(mdt_dir); return 1; }
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            files++;
+            pmtds_layout_t layout;
+            uint64_t fsize = 0;
+            if (mds_get_layout(mdt_dir, e->d_name, &layout) != 0) {
+                printf("ERROR %s: missing or bad layout\n", e->d_name);
+                errors++;
+                continue;
+            }
+            mds_get_size(mdt_dir, e->d_name, &fsize);
+            if (layout.stripe_size == 0 || layout.stripe_count == 0 ||
+                layout.stripe_count > TOTAL_OSTS) {
+                printf("ERROR %s: bad stripe geometry %u/%u\n", e->d_name,
+                       layout.stripe_size, layout.stripe_count);
+                errors++;
+                continue;
+            }
+            for (uint32_t i = 0; i < layout.stripe_count; i++) {
+                char obj[512];
+                snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                         layout.ost_indices[i],
+                         (unsigned long long)layout.fid.seq, layout.fid.oid);
+                struct stat st;
+                if (stat(obj, &st) != 0) {
+                    if (repair) {
+                        int fd = open(obj, O_CREAT | O_WRONLY, 0644);
+                        if (fd >= 0) {
+                            close(fd); fixed++;
+                            printf("FIXED %s: created missing %s\n", e->d_name, obj);
+                            continue;
+                        }
+                    }
+                    printf("ERROR %s: missing object %s\n", e->d_name, obj);
+                    errors++;
+                    continue;
+                }
+                objects++;
+                uint64_t expect = obj_size_for(&layout, i, fsize);
+                if ((uint64_t)st.st_size > expect) {
+                    if (repair && truncate(obj, (off_t)expect) == 0) {
+                        fixed++;
+                        printf("FIXED %s: truncated %s to %llu\n", e->d_name,
+                               obj, (unsigned long long)expect);
+                    } else {
+                        printf("ERROR %s: %s size %lld > expected %llu\n",
+                               e->d_name, obj, (long long)st.st_size,
+                               (unsigned long long)expect);
+                        errors++;
+                    }
+                }
+            }
+        }
+        closedir(d);
+        for (uint32_t ost = 0; ost < TOTAL_OSTS; ost++) {
+            char dir[512];
+            snprintf(dir, sizeof(dir), "%s/ost%u", root, ost);
+            DIR *od = opendir(dir);
+            if (!od) continue;
+            while ((e = readdir(od)) != NULL) {
+                if (strncmp(e->d_name, "obj_", 4) != 0) continue;
+                if (!obj_referenced(mdt_dir, ost, e->d_name)) {
+                    char obj[512];
+                    snprintf(obj, sizeof(obj), "%s/%s", dir, e->d_name);
+                    if (repair && unlink(obj) == 0) {
+                        fixed++;
+                        printf("FIXED removed orphan %s\n", obj);
+                    } else {
+                        printf("ERROR orphan object %s\n", obj);
+                        errors++;
+                    }
+                }
+            }
+            closedir(od);
+        }
+        printf("fsck: %d files, %d objects, %d errors, %d fixed\n",
+               files, objects, errors, fixed);
+        return errors ? 1 : 0;
+    }
 
     if (strcmp(cmd, "ls") == 0) {
         DIR *d = opendir(mdt_dir);
