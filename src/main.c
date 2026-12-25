@@ -35,7 +35,7 @@ static void print_layout(const char *filename, const pmtds_layout_t *l) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read|pread> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -113,6 +113,36 @@ int main(int argc, char **argv) {
         int rc = mds_get_layout(mdt_dir, file, &layout);
         if (rc != 0) { fprintf(stderr, "getstripe error: %s\n", strerror(-rc)); return 1; }
         print_layout(file, &layout);
+        return 0;
+    }
+
+    if (strcmp(cmd, "truncate") == 0 && argc >= 5) {
+        uint64_t size = strtoull(argv[4], NULL, 10);
+        pmtds_layout_t layout;
+        int rc = mds_get_layout(mdt_dir, file, &layout);
+        if (rc != 0) { fprintf(stderr, "truncate error: %s\n", strerror(-rc)); return 1; }
+        uint64_t cycle = (uint64_t)layout.stripe_size * layout.stripe_count;
+        for (uint32_t i = 0; i < layout.stripe_count; i++) {
+            uint64_t obj_size = (size / cycle) * layout.stripe_size;
+            uint64_t rem = size % cycle;
+            uint64_t slot_start = (uint64_t)i * layout.stripe_size;
+            if (rem > slot_start) {
+                uint64_t extra = rem - slot_start;
+                obj_size += extra < layout.stripe_size ? extra : layout.stripe_size;
+            }
+            char obj[512];
+            snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                     layout.ost_indices[i],
+                     (unsigned long long)layout.fid.seq, layout.fid.oid);
+            if (truncate(obj, (off_t)obj_size) != 0) {
+                fprintf(stderr, "OST-%u truncate %s: %s\n",
+                        layout.ost_indices[i], obj, strerror(errno));
+                return 1;
+            }
+        }
+        rc = mds_set_size(mdt_dir, file, size);
+        if (rc != 0) { fprintf(stderr, "truncate error: %s\n", strerror(-rc)); return 1; }
+        printf("Truncated %s to %llu bytes\n", file, (unsigned long long)size);
         return 0;
     }
 

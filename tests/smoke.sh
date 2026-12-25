@@ -55,4 +55,13 @@ $BIN "$ROOT/cl" read sparse.txt "$ROOT/sp.out" >/dev/null
 printf '\0\0\0\0\0\0\0\0\0\0XYZ' > "$ROOT/sp.exp"
 cmp "$ROOT/sp.exp" "$ROOT/sp.out"
 
+$BIN "$ROOT/cl" truncate sparse.txt 5 >/dev/null
+$BIN "$ROOT/cl" read sparse.txt "$ROOT/tr.out" >/dev/null
+printf '\0\0\0\0\0' > "$ROOT/tr.exp"
+cmp "$ROOT/tr.exp" "$ROOT/tr.out"
+$BIN "$ROOT/cl" truncate sparse.txt 13 >/dev/null
+$BIN "$ROOT/cl" read sparse.txt "$ROOT/tr2.out" >/dev/null
+printf '\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$ROOT/tr2.exp"
+cmp "$ROOT/tr2.exp" "$ROOT/tr2.out"
+
 echo "ALL TESTS PASSED"
