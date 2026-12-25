@@ -44,6 +44,8 @@ Instead of storing file data and metadata together on one server, `pmtdsfs` spli
 * **Decoupled Metadata and Data:** The MDT only handles file creation and layout lookups, keeping metadata out of the bulk data path.
 * **Ext4 Extended Attribute Storage:** Uses `fsetxattr()` and `getxattr()` to persist striping metadata (`pmtds_layout_t`) directly on MDT inodes.
 * **Multi-Threaded Striping I/O:** Uses POSIX threads (`pthread`) with `pread()` and `pwrite()` to transfer stripe chunks across multiple OST directories concurrently.
+* **Partial I/O and Holes:** `pwrite`/`pread` at arbitrary offsets, sparse holes read back as zeros, and `truncate` grows or shrinks every stripe object to match.
+* **Consistency Checking:** `fsck` reports missing objects, oversized (stale-tail) objects, and orphan objects; `fsck repair` recreates, truncates, or removes them.
 * **Hotspot Avoidance:** Rotates the starting OST index (`oid % total_osts`) when creating files so small, single-stripe files do not overload `OST-0`.
 
 ---
@@ -57,7 +59,7 @@ pmtdsfs/
 ├── src/
 │   ├── mds.c          # MDT stub creation and Ext4 xattr layout storage
 │   ├── lov_io.c       # Offset-to-OST mapping and parallel pthread I/O
-│   └── main.c         # CLI tool (pmtdsctl) for setstripe, getstripe, read, write
+│   └── main.c         # CLI tool (pmtdsctl): all commands below
 └── Makefile           # Strict C11 build (-Wall -Wextra -Werror -pedantic -pthread)
 ```
 
@@ -88,6 +90,34 @@ dd if=/dev/urandom of=/tmp/sample.bin bs=1M count=8 status=none
 ./build/pmtdsctl ~/pmtds_cluster write model_weights.bin /tmp/sample.bin
 
 # 6. Read back from the OSTs and verify SHA-256 data integrity
-./build/pmtdsctl ~/pmtds_cluster read model_weights.bin /tmp/restored.bin 8388608
+./build/pmtdsctl ~/pmtds_cluster read model_weights.bin /tmp/restored.bin
 sha256sum /tmp/sample.bin /tmp/restored.bin
 ```
+
+---
+
+## Commands
+
+All commands take the cluster root first: `pmtdsctl <root> <command> [args...]`.
+Filenames are flat (no `/`, no leading `.`); `setstripe` and `mv` refuse to overwrite an existing file.
+
+| Command | Description |
+| --- | --- |
+| `ls` | List files with sizes |
+| `setstripe <file> <stripe_size> <stripe_count>` | Create file with a stripe layout (size 0 = 1 MiB default) |
+| `getstripe <file>` | Show FID, stripe size/count, target OSTs |
+| `stat <file>` | `getstripe` plus file size |
+| `write <file> <local>` | Replace file contents with a local file |
+| `pwrite <file> <local> <offset>` | Write a local file at a byte offset |
+| `read <file> <local> [length]` | Read whole file (or `length` bytes) to a local file |
+| `pread <file> <local> <offset> [length]` | Read from a byte offset |
+| `truncate <file> <size>` | Grow (zero-filled) or shrink the file |
+| `mv <old> <new>` | Rename, keeping FID and stripe objects |
+| `rm <file>` | Delete metadata and all stripe objects |
+| `fsck [repair]` | Check missing/oversized/orphan objects, optionally fix them |
+
+## Tests
+
+    make test   # builds, then runs tests/smoke.sh in a temp cluster
+
+The smoke suite covers round-trip striping at several geometries, partial overwrites, holes, truncate grow/shrink, parallel-write correctness, path-traversal and bad-argument rejection, and `fsck` detection and repair of orphan and missing objects.
