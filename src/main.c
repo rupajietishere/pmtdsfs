@@ -35,7 +35,7 @@ static void print_layout(const char *filename, const pmtds_layout_t *l) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|stat|rm|setstripe|getstripe|write|pwrite|read|pread> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -133,18 +133,21 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (strcmp(cmd, "read") == 0 && argc >= 5) {
+    bool is_pread = (strcmp(cmd, "pread") == 0);
+    if ((strcmp(cmd, "read") == 0 || is_pread) && argc >= 5) {
+        uint64_t offset = (is_pread && argc >= 6) ? strtoull(argv[5], NULL, 10) : 0;
+        int len_arg = is_pread ? 6 : 5;
         uint64_t fsize = 0;
         if (mds_get_size(mdt_dir, file, &fsize) != 0) return 1;
-        size_t len = (size_t)fsize;
-        if (argc >= 6) {
-            size_t want = (size_t)strtoull(argv[5], NULL, 10);
+        size_t len = (offset < fsize) ? (size_t)(fsize - offset) : 0;
+        if (argc > len_arg) {
+            size_t want = (size_t)strtoull(argv[len_arg], NULL, 10);
             if (want < len) len = want;
         }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
-        uint8_t *buf = calloc(1, len);
-        ssize_t n = lov_pread(root, &layout, buf, len, 0);
+        uint8_t *buf = calloc(1, len ? len : 1);
+        ssize_t n = lov_pread(root, &layout, buf, len, offset);
         if (n < 0) { free(buf); return 1; }
         FILE *out = fopen(argv[4], "wb");
         if (!out) { free(buf); return 1; }

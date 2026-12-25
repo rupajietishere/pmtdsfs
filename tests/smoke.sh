@@ -28,6 +28,12 @@ $BIN "$ROOT/cl" write big.bin "$ROOT/big.bin" >/dev/null
 $BIN "$ROOT/cl" read big.bin "$ROOT/big.out" >/dev/null
 cmp "$ROOT/big.bin" "$ROOT/big.out"
 
+$BIN "$ROOT/cl" pread hole.txt "$ROOT/pr.out" 10 3 >/dev/null
+printf 'XYZ' > "$ROOT/pr.exp"
+cmp "$ROOT/pr.exp" "$ROOT/pr.out"
+$BIN "$ROOT/cl" pread hole.txt "$ROOT/pr2.out" 100 >/dev/null
+test ! -s "$ROOT/pr2.out"
+
 $BIN "$ROOT/cl" rm a.txt >/dev/null
 $BIN "$ROOT/cl" ls | grep -q 'hole.txt'
 if $BIN "$ROOT/cl" ls | grep -q 'a.txt'; then echo "rm failed"; exit 1; fi

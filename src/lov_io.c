@@ -61,7 +61,8 @@ static void *ost_worker(void *arg) {
 static ssize_t dispatch_parallel_io(const char *ost_root, const pmtds_layout_t *layout,
                                     uint8_t *buf, size_t count, uint64_t file_offset,
                                     bool is_write) {
-    if (!ost_root || !layout || !buf || count == 0) return -EINVAL;
+    if (!ost_root || !layout || !buf) return -EINVAL;
+    if (count == 0) return 0;
 
     size_t num_tasks = 0, scanned = 0;
     while (scanned < count) {
