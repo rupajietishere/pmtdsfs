@@ -74,4 +74,10 @@ $BIN "$ROOT/cl" read ow.txt "$ROOT/ow.out" >/dev/null
 printf 'ABC\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$ROOT/ow.exp"
 cmp "$ROOT/ow.exp" "$ROOT/ow.out"
 
+if $BIN "$ROOT/cl" setstripe ow.txt 4 2 2>/dev/null; then
+    echo "setstripe on existing file should fail"; exit 1
+fi
+$BIN "$ROOT/cl" read ow.txt "$ROOT/ow2.out" >/dev/null
+cmp "$ROOT/ow.exp" "$ROOT/ow2.out"
+
 echo "ALL TESTS PASSED"

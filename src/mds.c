@@ -44,15 +44,15 @@ int mds_create_file(const char *mdt_dir, const char *filename,
         return -EINVAL;
     }
 
-    uint32_t oid = load_next_oid(mdt_dir);
-    int rc = save_next_oid(mdt_dir, oid + 1);
-    if (rc != 0) return rc;
-
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
 
-    int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0644);
     if (fd < 0) return -errno;
+
+    uint32_t oid = load_next_oid(mdt_dir);
+    int rc = save_next_oid(mdt_dir, oid + 1);
+    if (rc != 0) { close(fd); unlink(path); return rc; }
 
     pmtds_layout_t layout = {0};
     layout.fid.seq      = 0x200000400ULL;
@@ -69,6 +69,7 @@ int mds_create_file(const char *mdt_dir, const char *filename,
     if (fsetxattr(fd, PMTDS_LOV_XATTR, &layout, sizeof(layout), 0) != 0) {
         int err = -errno;
         close(fd);
+        unlink(path);
         return err;
     }
 
