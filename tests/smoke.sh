@@ -161,4 +161,7 @@ $BIN "$ROOT/cl" read cp.txt "$ROOT/app.out" >/dev/null
 cmp "$ROOT/app.exp" "$ROOT/app.out"
 $BIN "$ROOT/cl" fsck >/dev/null
 
+$BIN "$ROOT/cl" cat cp.txt > "$ROOT/cat.out"
+cmp "$ROOT/app.exp" "$ROOT/cat.out"
+
 echo "ALL TESTS PASSED"

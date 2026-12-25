@@ -142,7 +142,7 @@ static int copy_file(const char *root, const char *mdt_dir, const char *src,
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|append|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|append|read|pread|cat|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -392,6 +392,28 @@ int main(int argc, char **argv) {
                (unsigned long long)stripe_size,
                (unsigned long long)stripe_count,
                (unsigned long long)fsize);
+        return 0;
+    }
+
+    if (strcmp(cmd, "cat") == 0) {
+        pmtds_layout_t layout;
+        uint64_t fsize = 0;
+        if (mds_get_layout(mdt_dir, file, &layout) != 0 ||
+            mds_get_size(mdt_dir, file, &fsize) != 0) return 1;
+        uint8_t *buf = malloc(65536);
+        if (!buf) return 1;
+        uint64_t done = 0;
+        int failed = 0;
+        while (done < fsize && !failed) {
+            size_t want = (fsize - done < 65536) ? (size_t)(fsize - done) : 65536;
+            ssize_t n = lov_pread(root, &layout, buf, want, done);
+            if (n <= 0 || fwrite(buf, 1, (size_t)n, stdout) != (size_t)n)
+                failed = 1;
+            else
+                done += (uint64_t)n;
+        }
+        free(buf);
+        if (failed || fflush(stdout) != 0) return 1;
         return 0;
     }
 
