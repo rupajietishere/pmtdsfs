@@ -100,9 +100,49 @@ static int valid_name(const char *s) {
     return s && s[0] != '\0' && s[0] != '.' && strchr(s, '/') == NULL;
 }
 
+static int copy_file(const char *root, const char *mdt_dir, const char *src,
+                     const char *dst, uint32_t stripe_size,
+                     uint32_t stripe_count, uint64_t *out_size) {
+    pmtds_layout_t src_layout, dst_layout;
+    uint64_t fsize = 0;
+    if (mds_get_layout(mdt_dir, src, &src_layout) != 0 ||
+        mds_get_size(mdt_dir, src, &fsize) != 0) return -1;
+    if (stripe_size == 0) stripe_size = src_layout.stripe_size;
+    if (stripe_count == 0) stripe_count = src_layout.stripe_count;
+    int rc = mds_create_file(mdt_dir, dst, stripe_size, stripe_count,
+                             TOTAL_OSTS, &dst_layout);
+    if (rc != 0) return rc;
+    for (uint32_t i = 0; i < dst_layout.stripe_count; i++) {
+        char obj[512];
+        if (snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                     dst_layout.ost_indices[i],
+                     (unsigned long long)dst_layout.fid.seq,
+                     dst_layout.fid.oid) >= (int)sizeof(obj)) return -1;
+        FILE *o = fopen(obj, "ab");
+        if (!o) return -1;
+        fclose(o);
+    }
+    uint8_t *buf = malloc(65536);
+    if (!buf) return -1;
+    uint64_t done = 0;
+    int failed = 0;
+    while (done < fsize && !failed) {
+        size_t want = (fsize - done < 65536) ? (size_t)(fsize - done) : 65536;
+        ssize_t n = lov_pread(root, &src_layout, buf, want, done);
+        if (n <= 0 || lov_pwrite(root, &dst_layout, buf, (size_t)n, done) != n)
+            failed = 1;
+        else
+            done += (uint64_t)n;
+    }
+    free(buf);
+    if (failed || mds_set_size(mdt_dir, dst, fsize) != 0) return -1;
+    *out_size = fsize;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -299,42 +339,58 @@ int main(int argc, char **argv) {
         if (!valid_name(argv[4])) {
             fprintf(stderr, "invalid filename: %s\n", argv[4]); return 1;
         }
-        pmtds_layout_t src_layout, dst_layout;
         uint64_t fsize = 0;
-        if (mds_get_layout(mdt_dir, file, &src_layout) != 0 ||
-            mds_get_size(mdt_dir, file, &fsize) != 0) {
-            fprintf(stderr, "cp error: cannot read %s\n", file); return 1;
-        }
-        int rc = mds_create_file(mdt_dir, argv[4], src_layout.stripe_size,
-                                 src_layout.stripe_count, TOTAL_OSTS, &dst_layout);
-        if (rc != 0) { fprintf(stderr, "cp error: %s\n", strerror(-rc)); return 1; }
-        for (uint32_t i = 0; i < dst_layout.stripe_count; i++) {
-            char obj[512];
-            if (snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
-                         dst_layout.ost_indices[i],
-                         (unsigned long long)dst_layout.fid.seq,
-                         dst_layout.fid.oid) >= (int)sizeof(obj)) return 1;
-            FILE *o = fopen(obj, "ab");
-            if (!o) { perror(obj); return 1; }
-            fclose(o);
-        }
-        uint8_t *buf = malloc(65536);
-        if (!buf) return 1;
-        uint64_t done = 0;
-        int failed = 0;
-        while (done < fsize && !failed) {
-            size_t want = (fsize - done < 65536) ? (size_t)(fsize - done) : 65536;
-            ssize_t n = lov_pread(root, &src_layout, buf, want, done);
-            if (n <= 0 || lov_pwrite(root, &dst_layout, buf, (size_t)n, done) != n)
-                failed = 1;
-            else
-                done += (uint64_t)n;
-        }
-        free(buf);
-        if (failed || mds_set_size(mdt_dir, argv[4], fsize) != 0) {
-            fprintf(stderr, "cp error: copy failed\n"); return 1;
+        int rc = copy_file(root, mdt_dir, file, argv[4], 0, 0, &fsize);
+        if (rc != 0) {
+            fprintf(stderr, "cp error: %s\n", rc < -1 ? strerror(-rc) : "failed");
+            return 1;
         }
         printf("Copied %s to %s (%llu bytes)\n", file, argv[4],
+               (unsigned long long)fsize);
+        return 0;
+    }
+
+    if (strcmp(cmd, "restripe") == 0 && argc >= 6) {
+        uint64_t stripe_size, stripe_count;
+        if (parse_u64(argv[4], &stripe_size) != 0 || stripe_size > UINT32_MAX ||
+            parse_u64(argv[5], &stripe_count) != 0 || stripe_count > UINT32_MAX ||
+            stripe_count == 0 || stripe_count > TOTAL_OSTS) {
+            fprintf(stderr, "invalid stripe argument\n"); return 1;
+        }
+        pmtds_layout_t old_layout;
+        if (mds_get_layout(mdt_dir, file, &old_layout) != 0) return 1;
+        char tmp[300], old_path[512], tmp_path[512], file_path[512];
+        if (snprintf(tmp, sizeof(tmp), "%s.restripe-tmp", file) >= (int)sizeof(tmp))
+            return 1;
+        uint64_t fsize = 0;
+        if (copy_file(root, mdt_dir, file, tmp, (uint32_t)stripe_size,
+                      (uint32_t)stripe_count, &fsize) != 0) {
+            fprintf(stderr, "restripe error: copy failed (tmp exists?)\n");
+            return 1;
+        }
+        if (snprintf(old_path, sizeof(old_path), "%s/.restripe-old-%u",
+                     mdt_dir, old_layout.fid.oid) >= (int)sizeof(old_path) ||
+            snprintf(tmp_path, sizeof(tmp_path), "%s/%s", mdt_dir, tmp) >= (int)sizeof(tmp_path) ||
+            snprintf(file_path, sizeof(file_path), "%s/%s", mdt_dir, file) >= (int)sizeof(file_path))
+            return 1;
+        if (rename(file_path, old_path) != 0) { perror("restripe"); return 1; }
+        if (rename(tmp_path, file_path) != 0) {
+            rename(old_path, file_path);
+            perror("restripe");
+            return 1;
+        }
+        for (uint32_t i = 0; i < old_layout.stripe_count; i++) {
+            char obj[512];
+            if (snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                         old_layout.ost_indices[i],
+                         (unsigned long long)old_layout.fid.seq,
+                         old_layout.fid.oid) < (int)sizeof(obj))
+                unlink(obj);
+        }
+        unlink(old_path);
+        printf("Restriped %s to %llu/%llu (%llu bytes)\n", file,
+               (unsigned long long)stripe_size,
+               (unsigned long long)stripe_count,
                (unsigned long long)fsize);
         return 0;
     }

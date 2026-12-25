@@ -149,4 +149,10 @@ if $BIN "$ROOT/cl" cp mvdst.txt cp.txt 2>/dev/null; then
 fi
 $BIN "$ROOT/cl" fsck >/dev/null
 
+$BIN "$ROOT/cl" restripe cp.txt 3 3 >/dev/null
+$BIN "$ROOT/cl" getstripe cp.txt | grep -q "stripe_count: 3"
+$BIN "$ROOT/cl" read cp.txt "$ROOT/rs.out" >/dev/null
+cmp "$ROOT/ow.exp" "$ROOT/rs.out"
+$BIN "$ROOT/cl" fsck >/dev/null
+
 echo "ALL TESTS PASSED"
