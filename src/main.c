@@ -586,14 +586,25 @@ int main(int argc, char **argv) {
         }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
-        uint8_t *buf = calloc(1, len ? len : 1);
-        ssize_t n = lov_pread(root, &layout, buf, len, offset);
-        if (n < 0) { fprintf(stderr, "read error: %s\n", strerror((int)-n)); free(buf); return 1; }
         FILE *out = fopen(argv[4], "wb");
-        if (!out) { free(buf); return 1; }
-        fwrite(buf, 1, (size_t)n, out);
-        fclose(out); free(buf);
-        printf("Reassembled %zd bytes from %u OSTs\n", n, layout.stripe_count);
+        if (!out) return 1;
+        uint8_t *buf = malloc(65536);
+        if (!buf) { fclose(out); return 1; }
+        uint64_t done = 0;
+        int failed = 0;
+        while (done < len && !failed) {
+            size_t want = (len - done < 65536) ? (size_t)(len - done) : 65536;
+            ssize_t n = lov_pread(root, &layout, buf, want, offset + done);
+            if (n <= 0 || fwrite(buf, 1, (size_t)n, out) != (size_t)n)
+                failed = 1;
+            else
+                done += (uint64_t)n;
+        }
+        free(buf);
+        if (fclose(out) != 0) failed = 1;
+        if (failed) { fprintf(stderr, "read error\n"); return 1; }
+        printf("Reassembled %llu bytes from %u OSTs\n",
+               (unsigned long long)done, layout.stripe_count);
         return 0;
     }
 
