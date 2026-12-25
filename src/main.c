@@ -184,7 +184,12 @@ int main(int argc, char **argv) {
                 if (strncmp(e->d_name, "obj_", 4) != 0) continue;
                 if (!obj_referenced(mdt_dir, ost, e->d_name)) {
                     char obj[512];
-                    snprintf(obj, sizeof(obj), "%s/%s", dir, e->d_name);
+                    if (snprintf(obj, sizeof(obj), "%s/%s", dir, e->d_name)
+                            >= (int)sizeof(obj)) {
+                        printf("ERROR path too long: %s/%s\n", dir, e->d_name);
+                        errors++;
+                        continue;
+                    }
                     if (repair && unlink(obj) == 0) {
                         fixed++;
                         printf("FIXED removed orphan %s\n", obj);
