@@ -96,14 +96,18 @@ static int obj_referenced(const char *mdt_dir, uint32_t ost, const char *name) {
     return found;
 }
 
+static int valid_name(const char *s) {
+    return s && s[0] != '\0' && s[0] != '.' && strchr(s, '/') == NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|fsck|stat|rm|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|fsck|stat|rm|mv|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
     const char *root = argv[1], *cmd = argv[2], *file = (argc >= 4) ? argv[3] : NULL;
-    if (file && (file[0] == '\0' || file[0] == '.' || strchr(file, '/') != NULL)) {
+    if (file && !valid_name(file)) {
         fprintf(stderr, "invalid filename: %s\n", file);
         return 1;
     }
@@ -221,6 +225,24 @@ int main(int argc, char **argv) {
     }
 
     if (!file) { fprintf(stderr, "missing file\n"); return 1; }
+
+    if (strcmp(cmd, "mv") == 0 && argc >= 5) {
+        if (!valid_name(argv[4])) {
+            fprintf(stderr, "invalid filename: %s\n", argv[4]); return 1;
+        }
+        char src[512], dst[512];
+        if (snprintf(src, sizeof(src), "%s/%s", mdt_dir, file) >= (int)sizeof(src) ||
+            snprintf(dst, sizeof(dst), "%s/%s", mdt_dir, argv[4]) >= (int)sizeof(dst))
+            return 1;
+        if (link(src, dst) != 0) {
+            fprintf(stderr, "mv error: %s\n", strerror(errno)); return 1;
+        }
+        if (unlink(src) != 0) {
+            fprintf(stderr, "mv error: %s\n", strerror(errno)); return 1;
+        }
+        printf("Renamed %s to %s\n", file, argv[4]);
+        return 0;
+    }
 
     if (strcmp(cmd, "stat") == 0) {
         pmtds_layout_t layout; uint64_t sz = 0;

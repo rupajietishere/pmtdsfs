@@ -122,4 +122,20 @@ test -e "$OBJ"
 $BIN "$ROOT/cl" fsck >/dev/null
 rm -f "$OBJ.away"
 
+$BIN "$ROOT/cl" setstripe mvsrc.txt 4 2 >/dev/null
+$BIN "$ROOT/cl" write mvsrc.txt "$ROOT/ow.exp" >/dev/null
+$BIN "$ROOT/cl" mv mvsrc.txt mvdst.txt >/dev/null
+if $BIN "$ROOT/cl" stat mvsrc.txt 2>/dev/null; then
+    echo "mv source should be gone"; exit 1
+fi
+$BIN "$ROOT/cl" read mvdst.txt "$ROOT/mv.out" >/dev/null
+cmp "$ROOT/ow.exp" "$ROOT/mv.out"
+if $BIN "$ROOT/cl" mv mvdst.txt ow.txt 2>/dev/null; then
+    echo "mv onto existing should fail"; exit 1
+fi
+if $BIN "$ROOT/cl" mv mvdst.txt ../evil.txt 2>/dev/null; then
+    echo "mv traversal should fail"; exit 1
+fi
+$BIN "$ROOT/cl" fsck >/dev/null
+
 echo "ALL TESTS PASSED"
