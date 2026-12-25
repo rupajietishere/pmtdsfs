@@ -23,6 +23,31 @@ static void ensure_cluster_dirs(const char *root) {
     }
 }
 
+
+static int truncate_objects(const char *root, const pmtds_layout_t *layout,
+                            uint64_t size) {
+    uint64_t cycle = (uint64_t)layout->stripe_size * layout->stripe_count;
+    for (uint32_t i = 0; i < layout->stripe_count; i++) {
+        uint64_t obj_size = (size / cycle) * layout->stripe_size;
+        uint64_t rem = size % cycle;
+        uint64_t slot_start = (uint64_t)i * layout->stripe_size;
+        if (rem > slot_start) {
+            uint64_t extra = rem - slot_start;
+            obj_size += extra < layout->stripe_size ? extra : layout->stripe_size;
+        }
+        char obj[512];
+        snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
+                 layout->ost_indices[i],
+                 (unsigned long long)layout->fid.seq, layout->fid.oid);
+        if (truncate(obj, (off_t)obj_size) != 0) {
+            fprintf(stderr, "OST-%u truncate %s: %s\n",
+                    layout->ost_indices[i], obj, strerror(errno));
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void print_layout(const char *filename, const pmtds_layout_t *l) {
     printf("File: %s | FID: [0x%llx:0x%x:0x%x] | stripe_size: %u B | stripe_count: %u\n",
            filename, (unsigned long long)l->fid.seq, l->fid.oid, l->fid.ver,
@@ -121,25 +146,7 @@ int main(int argc, char **argv) {
         pmtds_layout_t layout;
         int rc = mds_get_layout(mdt_dir, file, &layout);
         if (rc != 0) { fprintf(stderr, "truncate error: %s\n", strerror(-rc)); return 1; }
-        uint64_t cycle = (uint64_t)layout.stripe_size * layout.stripe_count;
-        for (uint32_t i = 0; i < layout.stripe_count; i++) {
-            uint64_t obj_size = (size / cycle) * layout.stripe_size;
-            uint64_t rem = size % cycle;
-            uint64_t slot_start = (uint64_t)i * layout.stripe_size;
-            if (rem > slot_start) {
-                uint64_t extra = rem - slot_start;
-                obj_size += extra < layout.stripe_size ? extra : layout.stripe_size;
-            }
-            char obj[512];
-            snprintf(obj, sizeof(obj), "%s/ost%u/obj_%llx_%u", root,
-                     layout.ost_indices[i],
-                     (unsigned long long)layout.fid.seq, layout.fid.oid);
-            if (truncate(obj, (off_t)obj_size) != 0) {
-                fprintf(stderr, "OST-%u truncate %s: %s\n",
-                        layout.ost_indices[i], obj, strerror(errno));
-                return 1;
-            }
-        }
+        if (truncate_objects(root, &layout, size) != 0) return 1;
         rc = mds_set_size(mdt_dir, file, size);
         if (rc != 0) { fprintf(stderr, "truncate error: %s\n", strerror(-rc)); return 1; }
         printf("Truncated %s to %llu bytes\n", file, (unsigned long long)size);
@@ -168,6 +175,7 @@ int main(int argc, char **argv) {
             mds_get_size(mdt_dir, file, &old_size);
             if (old_size > new_size) new_size = old_size;
         }
+        if (!is_pwrite && truncate_objects(root, &layout, new_size) != 0) return 1;
         if (mds_set_size(mdt_dir, file, new_size) != 0) return 1;
         printf("Striped %zd bytes across %u OSTs\n", w, layout.stripe_count);
         return 0;

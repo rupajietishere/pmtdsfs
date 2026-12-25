@@ -64,4 +64,14 @@ $BIN "$ROOT/cl" read sparse.txt "$ROOT/tr2.out" >/dev/null
 printf '\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$ROOT/tr2.exp"
 cmp "$ROOT/tr2.exp" "$ROOT/tr2.out"
 
+$BIN "$ROOT/cl" setstripe ow.txt 4 2 >/dev/null
+printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' > "$ROOT/long.txt"
+printf 'ABC' > "$ROOT/short.txt"
+$BIN "$ROOT/cl" write ow.txt "$ROOT/long.txt" >/dev/null
+$BIN "$ROOT/cl" write ow.txt "$ROOT/short.txt" >/dev/null
+$BIN "$ROOT/cl" truncate ow.txt 26 >/dev/null
+$BIN "$ROOT/cl" read ow.txt "$ROOT/ow.out" >/dev/null
+printf 'ABC\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$ROOT/ow.exp"
+cmp "$ROOT/ow.exp" "$ROOT/ow.out"
+
 echo "ALL TESTS PASSED"
