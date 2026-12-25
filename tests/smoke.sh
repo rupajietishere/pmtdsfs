@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-BIN=./build/pmtdsctl
+BIN=${BIN:-./build/pmtdsctl}
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
 

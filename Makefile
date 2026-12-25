@@ -11,6 +11,11 @@ build/pmtdsctl: $(SRC)
 clean:
 	rm -rf build
 
-.PHONY: test
+.PHONY: test sanitize
 test: all
 	./tests/smoke.sh
+
+sanitize:
+	@mkdir -p build
+	$(CC) $(CFLAGS) -O1 -g -fsanitize=address,undefined $(SRC) -o build/pmtdsctl-asan
+	BIN=./build/pmtdsctl-asan ./tests/smoke.sh
