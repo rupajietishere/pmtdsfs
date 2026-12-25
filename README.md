@@ -1,5 +1,7 @@
 # pmtdsfs (Parallel Multi-Target Data Striping Filesystem)
 
+[![CI](https://github.com/rupajietishere/pmtdsfs/actions/workflows/ci.yml/badge.svg)](https://github.com/rupajietishere/pmtdsfs/actions/workflows/ci.yml)
+
 `pmtdsfs` is a C11 user-space storage engine that demonstrates how parallel filesystems (like Lustre) separate file metadata from bulk data I/O.
 
 Instead of storing file data and metadata together on one server, `pmtdsfs` splits them into two independent paths:
