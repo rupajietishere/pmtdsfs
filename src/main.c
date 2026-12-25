@@ -142,7 +142,7 @@ static int copy_file(const char *root, const char *mdt_dir, const char *src,
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|append|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -471,13 +471,15 @@ int main(int argc, char **argv) {
     }
 
     bool is_pwrite = (strcmp(cmd, "pwrite") == 0);
-    if ((strcmp(cmd, "write") == 0 || is_pwrite) && argc >= 5) {
+    bool is_append = (strcmp(cmd, "append") == 0);
+    if ((strcmp(cmd, "write") == 0 || is_pwrite || is_append) && argc >= 5) {
         uint64_t offset = 0;
         if (is_pwrite && argc >= 6 && parse_u64(argv[5], &offset) != 0) {
             fprintf(stderr, "invalid offset: %s\n", argv[5]); return 1;
         }
         pmtds_layout_t layout;
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
+        if (is_append && mds_get_size(mdt_dir, file, &offset) != 0) return 1;
         FILE *in = fopen(argv[4], "rb");
         if (!in) return 1;
         fseek(in, 0, SEEK_END);
@@ -490,12 +492,12 @@ int main(int argc, char **argv) {
         free(buf);
         if (w < 0) { fprintf(stderr, "write error: %s\n", strerror((int)-w)); return 1; }
         uint64_t new_size = offset + (uint64_t)w;
-        if (is_pwrite) {
+        if (is_pwrite || is_append) {
             uint64_t old_size = 0;
             mds_get_size(mdt_dir, file, &old_size);
             if (old_size > new_size) new_size = old_size;
         }
-        if (!is_pwrite && truncate_objects(root, &layout, new_size) != 0) return 1;
+        if (!is_pwrite && !is_append && truncate_objects(root, &layout, new_size) != 0) return 1;
         if (mds_set_size(mdt_dir, file, new_size) != 0) return 1;
         printf("Striped %zd bytes across %u OSTs\n", w, layout.stripe_count);
         return 0;

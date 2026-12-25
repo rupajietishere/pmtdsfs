@@ -110,6 +110,7 @@ Filenames are flat (no `/`, no leading `.`); `setstripe` and `mv` refuse to over
 | `stat <file>` | `getstripe` plus file size |
 | `write <file> <local>` | Replace file contents with a local file |
 | `pwrite <file> <local> <offset>` | Write a local file at a byte offset |
+| `append <file> <local>` | Append a local file at end of file |
 | `read <file> <local> [length]` | Read whole file (or `length` bytes) to a local file |
 | `pread <file> <local> <offset> [length]` | Read from a byte offset |
 | `truncate <file> <size>` | Grow (zero-filled) or shrink the file |

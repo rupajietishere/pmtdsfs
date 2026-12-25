@@ -155,4 +155,10 @@ $BIN "$ROOT/cl" read cp.txt "$ROOT/rs.out" >/dev/null
 cmp "$ROOT/ow.exp" "$ROOT/rs.out"
 $BIN "$ROOT/cl" fsck >/dev/null
 
+$BIN "$ROOT/cl" append cp.txt "$ROOT/xyz.txt" >/dev/null
+cat "$ROOT/ow.exp" "$ROOT/xyz.txt" > "$ROOT/app.exp"
+$BIN "$ROOT/cl" read cp.txt "$ROOT/app.out" >/dev/null
+cmp "$ROOT/app.exp" "$ROOT/app.out"
+$BIN "$ROOT/cl" fsck >/dev/null
+
 echo "ALL TESTS PASSED"
