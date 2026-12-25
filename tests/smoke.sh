@@ -164,4 +164,9 @@ $BIN "$ROOT/cl" fsck >/dev/null
 $BIN "$ROOT/cl" cat cp.txt > "$ROOT/cat.out"
 cmp "$ROOT/app.exp" "$ROOT/cat.out"
 
+$BIN "$ROOT/cl" cp cp.txt ck.txt >/dev/null
+[ "$($BIN "$ROOT/cl" cksum cp.txt | cut -d' ' -f1)" = "$($BIN "$ROOT/cl" cksum ck.txt | cut -d' ' -f1)" ]
+$BIN "$ROOT/cl" restripe ck.txt 5 2 >/dev/null
+[ "$($BIN "$ROOT/cl" cksum cp.txt | cut -d' ' -f1)" = "$($BIN "$ROOT/cl" cksum ck.txt | cut -d' ' -f1)" ]
+
 echo "ALL TESTS PASSED"

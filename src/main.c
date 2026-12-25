@@ -142,7 +142,7 @@ static int copy_file(const char *root, const char *mdt_dir, const char *src,
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|append|read|pread|cat|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|cp|restripe|setstripe|getstripe|write|pwrite|append|read|pread|cat|cksum|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -414,6 +414,34 @@ int main(int argc, char **argv) {
         }
         free(buf);
         if (failed || fflush(stdout) != 0) return 1;
+        return 0;
+    }
+
+    if (strcmp(cmd, "cksum") == 0) {
+        pmtds_layout_t layout;
+        uint64_t fsize = 0;
+        if (mds_get_layout(mdt_dir, file, &layout) != 0 ||
+            mds_get_size(mdt_dir, file, &fsize) != 0) return 1;
+        uint8_t *buf = malloc(65536);
+        if (!buf) return 1;
+        uint32_t crc = 0xFFFFFFFFu;
+        uint64_t done = 0;
+        int failed = 0;
+        while (done < fsize && !failed) {
+            size_t want = (fsize - done < 65536) ? (size_t)(fsize - done) : 65536;
+            ssize_t n = lov_pread(root, &layout, buf, want, done);
+            if (n <= 0) { failed = 1; break; }
+            for (ssize_t i = 0; i < n; i++) {
+                crc ^= buf[i];
+                for (int k = 0; k < 8; k++)
+                    crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1u));
+            }
+            done += (uint64_t)n;
+        }
+        free(buf);
+        if (failed) return 1;
+        printf("%08x %llu %s\n", crc ^ 0xFFFFFFFFu,
+               (unsigned long long)fsize, file);
         return 0;
     }
 

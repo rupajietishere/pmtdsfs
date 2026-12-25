@@ -114,6 +114,7 @@ Filenames are flat (no `/`, no leading `.`); `setstripe` and `mv` refuse to over
 | `read <file> <local> [length]` | Read whole file (or `length` bytes) to a local file |
 | `pread <file> <local> <offset> [length]` | Read from a byte offset |
 | `cat <file>` | Write file contents to stdout |
+| `cksum <file>` | Print CRC32, size, and name |
 | `truncate <file> <size>` | Grow (zero-filled) or shrink the file |
 | `mv <old> <new>` | Rename, keeping FID and stripe objects |
 | `cp <src> <dst>` | Copy to a new FID with the same stripe geometry |
