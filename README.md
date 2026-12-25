@@ -79,7 +79,8 @@ pmtdsfs mirrors the decoupled control and data path design of **Lustre / DDN EXA
 
 ### Compilation & Verification
 ```bash
-git clone https://github.com
+git clone https://github.comrupajietishere/pmtdsfs.git
+
 cd pmtdsfs
 
 # Build optimized C11 binary (build/pmtdsctl)
