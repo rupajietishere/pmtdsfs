@@ -38,4 +38,14 @@ $BIN "$ROOT/cl" rm a.txt >/dev/null
 $BIN "$ROOT/cl" ls | grep -q 'hole.txt'
 if $BIN "$ROOT/cl" ls | grep -q 'a.txt'; then echo "rm failed"; exit 1; fi
 
+printf 'DATA' > "$ROOT/d.txt"
+$BIN "$ROOT/cl2" setstripe f.txt 4 1 >/dev/null
+$BIN "$ROOT/cl2" write f.txt "$ROOT/d.txt" >/dev/null
+OBJ=$(echo "$ROOT"/cl2/ost*/obj_*)
+mv "$OBJ" "$ROOT/saved_obj"
+if $BIN "$ROOT/cl2" read f.txt "$ROOT/f.out" 2>/dev/null; then
+    echo "read should fail with missing OST object"; exit 1
+fi
+mv "$ROOT/saved_obj" "$OBJ"
+
 echo "ALL TESTS PASSED"

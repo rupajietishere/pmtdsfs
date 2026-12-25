@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 typedef struct {
@@ -102,7 +103,13 @@ static ssize_t dispatch_parallel_io(const char *ost_root, const pmtds_layout_t *
 
     ssize_t total = 0;
     for (size_t i = 0; i < spawned; i++) {
-        if (tasks[i].result < 0) { total = tasks[i].result; break; }
+        if (tasks[i].result < 0) {
+            fprintf(stderr, "OST-%u %s failed at object offset %llu: %s\n",
+                    tasks[i].ost_id, tasks[i].is_write ? "write" : "read",
+                    (unsigned long long)tasks[i].obj_offset,
+                    strerror((int)-tasks[i].result));
+            total = tasks[i].result; break;
+        }
         total += tasks[i].result;
         if ((size_t)tasks[i].result < tasks[i].len) break;
     }

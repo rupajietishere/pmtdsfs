@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
         fclose(in);
         ssize_t w = lov_pwrite(root, &layout, buf, (size_t)sz, offset);
         free(buf);
-        if (w < 0) return 1;
+        if (w < 0) { fprintf(stderr, "write error: %s\n", strerror((int)-w)); return 1; }
         uint64_t new_size = offset + (uint64_t)w;
         if (is_pwrite) {
             uint64_t old_size = 0;
@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
         if (mds_get_layout(mdt_dir, file, &layout) != 0) return 1;
         uint8_t *buf = calloc(1, len ? len : 1);
         ssize_t n = lov_pread(root, &layout, buf, len, offset);
-        if (n < 0) { free(buf); return 1; }
+        if (n < 0) { fprintf(stderr, "read error: %s\n", strerror((int)-n)); free(buf); return 1; }
         FILE *out = fopen(argv[4], "wb");
         if (!out) { free(buf); return 1; }
         fwrite(buf, 1, (size_t)n, out);
