@@ -532,15 +532,29 @@ int main(int argc, char **argv) {
         if (is_append && mds_get_size(mdt_dir, file, &offset) != 0) return 1;
         FILE *in = fopen(argv[4], "rb");
         if (!in) return 1;
-        fseek(in, 0, SEEK_END);
-        long sz = ftell(in);
-        fseek(in, 0, SEEK_SET);
-        uint8_t *buf = malloc((size_t)sz);
-        if (!buf || fread(buf, 1, (size_t)sz, in) != (size_t)sz) { fclose(in); free(buf); return 1; }
+        uint8_t *buf = malloc(65536);
+        if (!buf) { fclose(in); return 1; }
+        uint64_t done = 0;
+        ssize_t w = 0;
+        int failed = 0;
+        while (!failed) {
+            size_t n = fread(buf, 1, 65536, in);
+            if (n == 0) {
+                if (ferror(in)) failed = 1;
+                break;
+            }
+            ssize_t pw = lov_pwrite(root, &layout, buf, n, offset + done);
+            if (pw != (ssize_t)n) { failed = 1; w = pw; break; }
+            done += n;
+        }
         fclose(in);
-        ssize_t w = lov_pwrite(root, &layout, buf, (size_t)sz, offset);
         free(buf);
-        if (w < 0) { fprintf(stderr, "write error: %s\n", strerror((int)-w)); return 1; }
+        if (failed) {
+            fprintf(stderr, "write error: %s\n",
+                    strerror(w < 0 ? (int)-w : EIO));
+            return 1;
+        }
+        w = (ssize_t)done;
         uint64_t new_size = offset + (uint64_t)w;
         if (is_pwrite || is_append) {
             uint64_t old_size = 0;
