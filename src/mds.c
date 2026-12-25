@@ -7,7 +7,33 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-static uint32_t next_oid = 1;
+static uint32_t load_next_oid(const char *mdt_dir) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.next_oid", mdt_dir);
+
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+
+    uint32_t oid = 1;
+    if (fscanf(f, "%u", &oid) != 1 || oid == 0)
+        oid = 1;
+    fclose(f);
+    return oid;
+}
+
+static int save_next_oid(const char *mdt_dir, uint32_t oid) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.next_oid", mdt_dir);
+
+    FILE *f = fopen(path, "w");
+    if (!f) return -errno;
+
+    fprintf(f, "%u\n", oid);
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+    return 0;
+}
 
 int mds_create_file(const char *mdt_dir, const char *filename,
                     uint32_t stripe_size, uint32_t stripe_count,
@@ -17,6 +43,10 @@ int mds_create_file(const char *mdt_dir, const char *filename,
         return -EINVAL;
     }
 
+    uint32_t oid = load_next_oid(mdt_dir);
+    int rc = save_next_oid(mdt_dir, oid + 1);
+    if (rc != 0) return rc;
+
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", mdt_dir, filename);
 
@@ -25,12 +55,12 @@ int mds_create_file(const char *mdt_dir, const char *filename,
 
     pmtds_layout_t layout = {0};
     layout.fid.seq      = 0x200000400ULL;
-    layout.fid.oid      = next_oid++;
+    layout.fid.oid      = oid;
     layout.fid.ver      = 0;
     layout.stripe_size  = stripe_size ? stripe_size : PMTDS_DEFAULT_STRIPE;
     layout.stripe_count = stripe_count;
 
-    uint32_t start_ost = layout.fid.oid % total_osts;
+    uint32_t start_ost = (oid - 1) % total_osts;
     for (uint32_t i = 0; i < stripe_count; i++) {
         layout.ost_indices[i] = (start_ost + i) % total_osts;
     }

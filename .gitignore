@@ -2,3 +2,4 @@ build/
 *.o
 *.bin
 pmtds_test_cluster/
+pmtds
