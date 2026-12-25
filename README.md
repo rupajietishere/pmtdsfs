@@ -162,7 +162,6 @@ If you are reviewing this project in the context of **DataDirect Networks (DDN)*
    * Fans out parallel POSIX threads using offset-safe `pread` and `pwrite` calls across stripe boundaries while rotating the starting OST index (`OST-1, OST-2`) to avoid `OST-0` hotspots.
 3. **Atomic Online Layout Migration (`restripe`):**
 
-cat << 'EOF' >> README.md
    * Re-stripes live datasets across different stripe sizes and target counts while allocating a new FID OID (`0x1` -> `0x2`) and preserving byte-for-byte `cksum` integrity (`6cd3d9c3`), mirroring Lustre `lfs migrate` workflows.
 4. **Storage Consistency & Self-Healing (`fsck` / `fsck repair`):**
    * Implements bidirectional verification between MDT inode xattrs and OST backing objects, catching and repairing split-brain states caused by orphaned objects or missing stripe targets.
