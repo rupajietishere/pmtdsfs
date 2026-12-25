@@ -1,6 +1,6 @@
-# PMTDSFS: Persistent Memory Tiered Distributed Storage File System
+# pmtdsfs: Persistent Memory Tiered Distributed Storage File System
 
-**PMTDSFS** is a high-performance distributed storage file system prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). Modeled directly after **Lustre** and **DDN EXAScaler**, it implements Lustre-style **File Identifiers (FIDs)** (`[seq:oid:ver]`), decoupled metadata (`MDT`) and striped object storage (`OST-0`..`OST-N`), online layout migration (`restripe`), and bidirectional `fsck` self-healing via `pmtdsctl`.
+**pmtdsfs** is a high-performance distributed storage file system prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). Modeled directly after **Lustre** and **DDN EXAScaler**, it implements Lustre-style **File Identifiers (FIDs)** (`[seq:oid:ver]`), decoupled metadata (`MDT`) and striped object storage (`OST-0`..`OST-N`), online layout migration (`restripe`), and bidirectional `fsck` self-healing via `pmtdsctl`.
 
 ---
 
@@ -34,9 +34,9 @@ pmtdsfs/
 
 ## System Architecture & Lustre Mapping
 
-PMTDSFS mirrors the decoupled control and data path design of **Lustre / DDN EXAScaler**:
+pmtdsfs mirrors the decoupled control and data path design of **Lustre / DDN EXAScaler**:
 
-| PMTDSFS Component | Lustre / DDN Equivalent | Role & Architectural Responsibility |
+| pmtdsfs Component | Lustre / DDN Equivalent | Role & Architectural Responsibility |
 | :--- | :--- | :--- |
 | **`src/mds.c` (`mdt/`)** | **MDS / MDT** *(Metadata Server & Target)* | Manages namespace entries, allocates sequence/OID File Identifiers (`[0x200000400:0x1:0x0]`), and stores stripe layout descriptors. |
 | **`src/lov_io.c`** | **LOV / OSC** *(Logical Object Volume & Client)* | Translates logical file offsets into `(ost_index, object_offset)` pairs, handles multi-OST striping, sparse zero-fill reads, and `restripe` migrations. |
