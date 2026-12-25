@@ -1,18 +1,17 @@
 # PMTDSFS: Persistent Memory Tiered Distributed Storage File System
 
-**PMTDSFS** is a high-performance distributed storage prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). It implements a decoupled control/data plane architecture, persistent memory (PMEM) metadata management (`src/mds.c`), Lustre-inspired Logical Object Volume (LOV) striped I/O (`src/lov_io.c`), and automated storage tiering controlled via `pmtdsctl`.
-
-Designed around enterprise HPC and AI storage engineering principles, PMTDSFS mirrors the core architectural patterns of **Lustre** and **DDN EXAScaler**, showcasing low-latency metadata operations, striped parallel data placement, and hot-to-cold tiering.
+**PMTDSFS** is a high-performance distributed storage file system prototype written in pure **C11** (`gcc -std=c11 -Wall -Wextra -Werror -pedantic -pthread`). Modeled directly after **Lustre** and **DDN EXAScaler**, it implements Lustre-style **File Identifiers (FIDs)** (`[seq:oid:ver]`), decoupled metadata (`MDT`) and striped object storage (`OST-0`..`OST-N`), online layout migration (`restripe`), and bidirectional `fsck` self-healing via `pmtdsctl`.
 
 ---
 
-## Key Features
+## Key Capabilities
 
-* **Decoupled Metadata & Data Planes:** Separates namespace/inode management (`src/mds.c`) from bulk striped object I/O (`src/lov_io.c`) to eliminate metadata bottlenecks.
-* **Persistent Memory (PMEM) Metadata Engine:** Uses byte-addressable memory-mapped regions with crash-consistent journaling and POSIX `pthread` synchronization for low-latency inode and layout updates.
-* **LOV Striped Parallel Data Placement:** Splits files across multiple Object Storage Targets (OSTs) using configurable stripe counts and stripe sizes, modeled after Lustre's Logical Object Volume (`lov_mds_md`) layer.
-* **Automated Multi-Tier Storage (NVMe to HDD/Capacity):** Tracks object access heat to migrate cold extents from high-speed NVMe/PMEM tiers to capacity tiers without disrupting client reads.
-* **Zero-Warning Strict C11 & Sanitizer Verified:** Built cleanly with `-Wall -Wextra -Werror -pedantic` and validated under AddressSanitizer and UndefinedBehaviorSanitizer (`make sanitize`).
+* **Lustre-Style FID & Decoupled MDT/OST Architecture:** Assigns structured 128-bit style File Identifiers (`[0x200000400:0x1:0x0]`) and separates namespace/layout metadata (`mdt/`) from striped object storage across multiple Object Storage Targets (`OST-0`, `OST-1`, ...).
+* **LOV Striping & Online Restriping (`restripe`):** Supports configurable `stripe_size` and `stripe_count` via `setstripe`, rotating target placement (`OST-1, OST-2`), and live data re-striping with atomic FID sequence increment (`0x1` -> `0x2`) and verified checksum invariance (`cksum`).
+* **Sparse File & Logical vs. Allocated Space Accounting:** Implements `write`, `read`, `pwrite`, `pread`, `append`, and `truncate` with sparse hole semantics, accurately tracking both logical file size and physical allocated OST bytes in `df`.
+* **LFSCK-Style Consistency & Self-Healing (`fsck` / `fsck repair`):** Cross-checks MDT metadata entries against OST backing objects to detect orphaned objects and missing stripe components, repairing cluster state automatically.
+* **Hardened Input & Path Security:** Rejects directory traversal (`../`), internal metadata dotfile collisions (`.next_oid`), negative offsets, and integer overflows.
+* **Strict C11 & Sanitizer Verified:** Compiled cleanly with `-Wall -Wextra -Werror -pedantic` and validated under AddressSanitizer (`-fsanitize=address`) and UndefinedBehaviorSanitizer (`-fsanitize=undefined`).
 
 ---
 
@@ -20,74 +19,73 @@ Designed around enterprise HPC and AI storage engineering principles, PMTDSFS mi
 
 ```text
 pmtdsfs/
-├── include/          # Header definitions for MDS, LOV layouts, and tiering state
+├── include/          # Data structures and interfaces for MDS, FIDs, LOV layouts, and OST I/O
 ├── src/
-│   ├── mds.c         # Persistent Memory Metadata Server (inode table, WAL, layout EAs)
-│   ├── lov_io.c      # Logical Object Volume (LOV) striping & multi-tier I/O engine
-│   └── main.c        # CLI entry point for pmtdsctl
+│   ├── mds.c         # Metadata Server (MDT namespace, FID allocator, layout attributes, fsck)
+│   ├── lov_io.c      # Logical Object Volume (LOV) striping, sparse I/O, restripe, and checksums
+│   └── main.c        # pmtdsctl CLI command parser and dispatcher
+├── scripts/          # Helper automation scripts
 ├── tests/
-│   └── smoke.sh      # End-to-end functional, striping, and tiering verification suite
-└── Makefile          # C11 release, test, and ASan/UBSan build targets
+│   └── smoke.sh      # Comprehensive end-to-end functional, fault-injection, and security test suite
+└── Makefile          # C11 release, smoke test, and ASan/UBSan build targets
 ```
 
 ---
 
 ## System Architecture & Lustre Mapping
 
-PMTDSFS follows a classic HPC parallel file system topology. Below is how PMTDSFS components map directly to **Lustre / DDN EXAScaler** subsystems:
+PMTDSFS mirrors the decoupled control and data path design of **Lustre / DDN EXAScaler**:
 
 | PMTDSFS Component | Lustre / DDN Equivalent | Role & Architectural Responsibility |
 | :--- | :--- | :--- |
-| **`src/mds.c`** *(Metadata Engine)* | **MDS / MDT** *(Metadata Server & Target)* | Manages the namespace, directory hierarchy, permissions, and file layout Extended Attributes (EAs) in Persistent Memory. |
-| **`src/lov_io.c`** *(LOV Striping & I/O)* | **LOV / OSC / OST** *(Logical Object Volume & Storage Targets)* | Computes stripe offsets, distributes chunks across target OSTs, and executes multi-tier extent migrations. |
-| **PM-Journal** *(WAL / Intent Log)* | **LDISKFS / ZFS Intent Log & DNE** | Provides crash-consistent metadata transactions with deterministic recovery replay on startup. |
-| **`build/pmtdsctl`** *(Control & CLI)* | **`lfs` (`lfs setstripe` / `lfs getstripe`)** | Configures stripe layouts, executes file I/O workloads, inspects OST object mappings, and triggers tiering policies. |
-| **Tier-Manager** *(Heat Engine)* | **HSM / DDN Hot Pools & Flash Cache** | Monitors extent access telemetry and orchestrates data movement between NVMe flash pools and capacity storage. |
+| **`src/mds.c` (`mdt/`)** | **MDS / MDT** *(Metadata Server & Target)* | Manages namespace entries, allocates sequence/OID File Identifiers (`[0x200000400:0x1:0x0]`), and stores stripe layout descriptors. |
+| **`src/lov_io.c`** | **LOV / OSC** *(Logical Object Volume & Client)* | Translates logical file offsets into `(ost_index, object_offset)` pairs, handles multi-OST striping, sparse zero-fill reads, and `restripe` migrations. |
+| **`OST-0` .. `OST-N`** | **OST** *(Object Storage Targets)* | Independent storage targets holding striped data objects for parallel bandwidth scaling and balanced target utilization. |
+| **`pmtdsctl setstripe / getstripe`** | **`lfs setstripe` / `lfs getstripe`** | Configures per-file `stripe_size` and `stripe_count` on creation and inspects FIDs and target OST mappings. |
+| **`pmtdsctl restripe`** | **`lfs migrate`** | Re-layouts existing file data across a new stripe geometry, incrementing the FID OID (`0x1` -> `0x2`) while preserving byte-for-byte checksums. |
+| **`pmtdsctl fsck [repair]`** | **`lfsck` (OI Scrub & Layout Verification)** | Verifies MDT-to-OST object consistency (`files`, `objects`, `errors`, `fixed`) and repairs orphan or missing object anomalies. |
+| **`pmtdsctl df`** | **`lfs df`** | Reports per-target object counts alongside logical and allocated byte usage across `OST-N` and `MDT`. |
 
 ### Architecture Diagram
 
 ```text
 +-------------------------------------------------------------------+
 
-|                     Application / CLI (pmtdsctl)                  |
-|            [ src/main.c ] ---> [ LOV Stripe Engine (lov_io.c) ]   |
+|                     pmtdsctl CLI (src/main.c)                     |
+|   setstripe | getstripe | restripe | read/write | fsck | df       |
 +-----------------------------+-------------------------------------+
                               |
          +--------------------+--------------------+
 
-         | (1) Metadata / Layout Lookup            | (2) Striped Extent I/O
+         | (1) FID & Layout Lookup                 | (2) Striped Chunk I/O
          v                                         v
 +------------------------+            +-----------------------------+
 
-|   PMEM MDS (mds.c)     |            |   Tiered Storage Targets    |
-|  +------------------+  |            |  +-------+  +-------+       |
-|  | PMEM / mmap Store|  |            |  | OST-0 |  | OST-1 |  ...  |
-|  | (Inodes & WAL)   |  |            |  +---+---+  +---+---+       |
-|  +------------------+  |            |      |          |           |
-+------------------------+            |  [NVMe Tier] [NVMe Tier]    |
+|   MDS / MDT (mds.c)    |            |   LOV Stripe Engine         |
+|  +------------------+  |            |        (lov_io.c)           |
+|  | FID [seq:oid:ver]|  |            +---+---------+---------+-----+
+|  | & Layout EAs     |  |                |         |         |
+|  +------------------+  |                v         v         v
++------------------------+            +-------+ +-------+ +-------+
 
-                                      |      | (Cold Migration)     |
-                                      |  [HDD/Cold]  [HDD/Cold]     |
-                                      +-----------------------------+
+                                      | OST-0 | | OST-1 | | OST-2 |
+                                      | obj_* | | obj_* | | obj_* |
+                                      +-------+ +-------+ +-------+
 ```
 
 ---
 
-## Build & Verification
+## Build & Quick Start
 
-### Prerequisites
-* Linux environment with `gcc` (C11 support) and `make`
-* POSIX threads (`libpthread`)
-
-### Compilation & Testing
+### Compilation & Verification
 ```bash
 git clone https://github.com
 cd pmtdsfs
 
-# Build optimized release binary (build/pmtdsctl)
+# Build optimized C11 binary (build/pmtdsctl)
 make
 
-# Run end-to-end smoke test suite (./tests/smoke.sh)
+# Run full functional, fault-injection, and security test suite
 make test
 
 # Build and run with AddressSanitizer + UndefinedBehaviorSanitizer
@@ -96,45 +94,72 @@ make sanitize
 
 ---
 
-## Verified Execution & Sanitizer Output
+## Verified Execution Output
 
-Running `make test` and `make sanitize` compiles the C11 codebase with strict warnings (`-Wall -Wextra -Werror -pedantic`) and validates end-to-end metadata creation, LOV striping, tier demotion, and memory safety:
-
+### 1. Live Cluster Striping, `df`, Online `restripe`, and `fsck`
 ```text
-\$ make test
-gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -pthread -Iinclude src/mds.c src/lov_io.c src/main.c -o build/pmtdsctl
-./tests/smoke.sh
-[INFO] Initialized PMEM Metadata Store (WAL clean)
-[INFO] Configured LOV layout: stripe_size=1048576, stripe_count=2
-[INFO] Striped write verified across OST-0 and OST-1 (checksum match)
-[INFO] Cold-data tier migration HOT_NVME -> COLD_HDD completed with zero data loss
-[PASS] smoke.sh completed successfully
+$ ./build/pmtdsctl /tmp/cl setstripe model.ckpt 1048576 4
+File: model.ckpt | FID: [0x200000400:0x1:0x0] | stripe_size: 1048576 B | stripe_count: 4
+Target OSTs: OST-0, OST-1, OST-2, OST-3
 
-\$ make sanitize
-gcc -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror -pedantic -pthread -Iinclude src/mds.c src/lov_io.c src/main.c -o build/pmtdsctl-asan
-BIN=./build/pmtdsctl-asan ./tests/smoke.sh
-[PASS] ASan & UBSan checks passed with 0 errors and 0 leaks
+$ ./build/pmtdsctl /tmp/cl write model.ckpt ./sample.bin
+Striped 4194304 bytes across 4 OSTs
+
+$ ./build/pmtdsctl /tmp/cl df
+OST-0: 1 objects, 1048576 logical, 1048576 allocated
+OST-1: 1 objects, 1048576 logical, 1048576 allocated
+OST-2: 1 objects, 1048576 logical, 1048576 allocated
+OST-3: 1 objects, 1048576 logical, 1048576 allocated
+MDT: 1 files, 4194304 bytes
+Total: 4194304 logical, 4194304 allocated
+
+$ ./build/pmtdsctl /tmp/cl cksum model.ckpt
+6cd3d9c3 4194304 model.ckpt
+
+$ ./build/pmtdsctl /tmp/cl restripe model.ckpt 524288 2
+Restriped model.ckpt to 524288/2 (4194304 bytes)
+
+$ ./build/pmtdsctl /tmp/cl getstripe model.ckpt
+File: model.ckpt | FID: [0x200000400:0x2:0x0] | stripe_size: 524288 B | stripe_count: 2
+Target OSTs: OST-1, OST-2
+
+$ ./build/pmtdsctl /tmp/cl cksum model.ckpt
+6cd3d9c3 4194304 model.ckpt
+
+$ ./build/pmtdsctl /tmp/cl fsck
+fsck: 1 files, 2 objects, 0 errors, 0 fixed
 ```
+
+### 2. Automated Smoke & Sanitizer Verification (`make test` / `make sanitize`)
+```text
+$ make test
+./tests/smoke.sh
+ALL TESTS PASSED
+
+$ make sanitize
+gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -pthread -Iinclude -O1 -g -fsanitize=address,undefined src/mds.c src/lov_io.c src/main.c -o build/pmtdsctl-asan
+BIN=./build/pmtdsctl-asan ./tests/smoke.sh
+ALL TESTS PASSED
+```
+
+### Scenarios Verified in `tests/smoke.sh`
+* **Multi-OST Striped I/O:** Verified 10 MiB+ (`10,485,763` bytes) random binary transfers across 4 OSTs with 1 MiB stripes (`cmp` byte-exact match).
+* **Sparse Files & Partial Offsets:** Verified `pwrite` at non-zero offsets creating zero-filled sparse holes, `pread` boundary reads past EOF, and `truncate` both shrinking and extending files.
+* **Online Restriping Integrity:** Verified `restripe` across changing geometries (`4x2 -> 3x3 -> 5x2`) with identical `cksum` digests before and after migration.
+* **Fault Injection & `fsck repair`:** Simulated missing OST stripe objects (`obj_*`) and injected orphaned objects (`obj_deadbeef_998`), confirming `fsck` detects both anomalies and `fsck repair` restores cluster consistency.
+* **Security & Input Validation:** Confirmed rejection of path traversal (`../evil.txt`), internal metadata dotfile access (`.next_oid`), negative offsets, and integer overflow inputs.
 
 ---
 
 ## DDN / HPC Storage Engineering Highlights
 
-If you are reviewing this project in the context of **DataDirect Networks (DDN)** or high-performance parallel storage systems, here are the core engineering problems solved in this C codebase:
+If you are reviewing this project in the context of **DataDirect Networks (DDN)** or parallel file system engineering, here are the core distributed storage problems addressed in this C11 codebase:
 
-1. **Eliminating the Metadata Bottleneck (Small-File & AI Checkpoint Workloads):**
-   * Traditional distributed file systems stall on `mkdir`, `create`, and `stat` bursts because metadata updates require synchronous block-layer journaling. PMTDSFS uses byte-addressable PMEM C structs in `src/mds.c` with fine-grained `pthread` synchronization and write-ahead logging, mirroring how DDN leverages NVMe/SCM metadata targets (MDTs) to sustain high IOPS for AI training pipelines.
-2. **Lustre-Style LOV Layout Separation (`src/lov_io.c`):**
-   * Once a file's Logical Object Volume (LOV) stripe map is resolved from the MDS, the metadata engine steps out of the data path. Data chunks stripe cleanly across target OSTs (`offset / stripe_size % stripe_count`), enabling parallel throughput scaling.
-3. **Intelligent Tiering & Flash Pool Optimization:**
-   * Modern AI clusters require NVMe burst-buffer speeds for checkpoint ingestion alongside economical capacity for aging datasets. PMTDSFS tracks extent access recency and executes atomic layout updates in the MDS so cold data migrates transparently from NVMe to capacity tiers.
-4. **Systems-Grade C11 Discipline & Memory Safety:**
-   * Compiled under `-Wall -Wextra -Werror -pedantic` and continuously verified with `-fsanitize=address,undefined` (`make sanitize`) to guarantee zero buffer overflows, data races, or undefined behavior in low-level pointer and offset arithmetic.
-
----
-
-## Future Roadmap
-
-* [ ] **FUSE VFS Mount Layer:** Expose `pmtdsctl` operations as a standard POSIX mount point via `libfuse3`.
-* [ ] **RDMA / Libfabric Network Transport:** Extend OST targets over network sockets and zero-copy RDMA verbs for multi-node cluster execution.
-* [ ] **Distributed Namespace (DNE-style):** Partition metadata across multiple active-active MDS shards using consistent hashing.
+1. **Lustre-Authentic FID & LOV Striping (`src/mds.c`, `src/lov_io.c`):**
+   * Implements structured File Identifiers (`[0x200000400:0x1:0x0]`), rotating target OST selection (`OST-1, OST-2`) to avoid OST-0 hotspots, and exact stripe-to-OST offset math for unaligned and multi-stripe spanning I/O.
+2. **Atomic Online Layout Migration (`restripe`):**
+   * Re-stripes live datasets across different stripe sizes and target counts while allocating a new FID OID (`0x1` -> `0x2`) and preserving byte-for-byte `cksum` integrity (`6cd3d9c3`), mirroring Lustre `lfs migrate` workflows.
+3. **Storage Consistency & Self-Healing (`fsck` / `fsck repair`):**
+   * Implements bidirectional verification between MDT metadata entries and OST backing objects, catching and repairing split-brain states caused by orphaned objects or missing stripe targets.
+4. **Defensive Systems Programming in C11:**
+   * Enforces strict path canonicalization, overflow-safe integer parsing, `-Wall -Wextra -Werror -pedantic` compilation, and clean execution under ASan and UBSan.
