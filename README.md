@@ -104,6 +104,7 @@ Filenames are flat (no `/`, no leading `.`); `setstripe` and `mv` refuse to over
 | Command | Description |
 | --- | --- |
 | `ls` | List files with sizes |
+| `df` | Per-OST object count, logical and allocated bytes |
 | `setstripe <file> <stripe_size> <stripe_count>` | Create file with a stripe layout (size 0 = 1 MiB default) |
 | `getstripe <file>` | Show FID, stripe size/count, target OSTs |
 | `stat <file>` | `getstripe` plus file size |

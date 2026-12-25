@@ -138,4 +138,7 @@ if $BIN "$ROOT/cl" mv mvdst.txt ../evil.txt 2>/dev/null; then
 fi
 $BIN "$ROOT/cl" fsck >/dev/null
 
+$BIN "$ROOT/cl" df | grep -q "^OST-0:"
+$BIN "$ROOT/cl" df | grep -q "^MDT:"
+
 echo "ALL TESTS PASSED"

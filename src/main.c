@@ -102,7 +102,7 @@ static int valid_name(const char *s) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <root> <ls|fsck|stat|rm|mv|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <root> <ls|df|fsck|stat|rm|mv|setstripe|getstripe|write|pwrite|read|pread|truncate> [file] [args...]\n", argv[0]);
         return 1;
     }
 
@@ -115,6 +115,57 @@ int main(int argc, char **argv) {
 
     char mdt_dir[512];
     snprintf(mdt_dir, sizeof(mdt_dir), "%s/mdt", root);
+
+    if (strcmp(cmd, "df") == 0) {
+        uint64_t total_logical = 0, total_alloc = 0;
+        for (uint32_t ost = 0; ost < TOTAL_OSTS; ost++) {
+            char dir[512];
+            if (snprintf(dir, sizeof(dir), "%s/ost%u", root, ost) >= (int)sizeof(dir))
+                return 1;
+            DIR *d = opendir(dir);
+            if (!d) { perror(dir); return 1; }
+            uint64_t logical = 0, alloc = 0;
+            int objects = 0;
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (strncmp(e->d_name, "obj_", 4) != 0) continue;
+                char obj[512];
+                if (snprintf(obj, sizeof(obj), "%s/%s", dir, e->d_name) >= (int)sizeof(obj))
+                    continue;
+                struct stat st;
+                if (stat(obj, &st) != 0) continue;
+                objects++;
+                logical += (uint64_t)st.st_size;
+                alloc += (uint64_t)st.st_blocks * 512;
+            }
+            closedir(d);
+            total_logical += logical;
+            total_alloc += alloc;
+            printf("OST-%u: %d objects, %llu logical, %llu allocated\n", ost,
+                   objects, (unsigned long long)logical,
+                   (unsigned long long)alloc);
+        }
+        int files = 0;
+        uint64_t file_bytes = 0;
+        DIR *d = opendir(mdt_dir);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (e->d_name[0] == '.') continue;
+                uint64_t sz = 0;
+                mds_get_size(mdt_dir, e->d_name, &sz);
+                files++;
+                file_bytes += sz;
+            }
+            closedir(d);
+        }
+        printf("MDT: %d files, %llu bytes\n", files,
+               (unsigned long long)file_bytes);
+        printf("Total: %llu logical, %llu allocated\n",
+               (unsigned long long)total_logical,
+               (unsigned long long)total_alloc);
+        return 0;
+    }
 
     if (strcmp(cmd, "fsck") == 0) {
         int repair = (file && strcmp(file, "repair") == 0);
